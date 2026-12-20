@@ -66,14 +66,14 @@ Cada ferramenta declara `readOnlyHint` ou `destructiveHint`, para o cliente pedi
 ## Rodando o servidor HTTP
 
 ```bash
-bun run start:http   # ou: docker build -t whallet-mcp . && docker run -p 3000:3000 whallet-mcp
+bun run start:http   # ou: docker build -t whallet-mcp . && docker run -p 3002:3002 whallet-mcp
 ```
 
 | Variável | Para quê |
 | --- | --- |
 | `WHALLET_API_KEY` | Chave usada no stdio (e fallback global no HTTP) |
 | `WHALLET_API_BASE` | Base da API, padrão `https://api.whallet.org/v1` |
-| `MCP_PORT` / `PORT` | Porta HTTP, padrão `3000` |
+| `MCP_PORT` / `PORT` | Porta HTTP, padrão `3002` |
 | `MCP_PUBLIC_URL` | URL pública do servidor (issuer do OAuth), padrão `https://mcp.whallet.org` |
 | `MCP_TOKEN_KEY` | 64 caracteres hex que selam client_id, codes e tokens do OAuth. Sem ela, cada processo sorteia uma chave e os tokens morrem no restart |
 | `MCP_TRUST_PROXY` | `1` atrás de um proxy confiável: o IP do cliente vem do último salto do `X-Forwarded-For` |
