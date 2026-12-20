@@ -169,7 +169,7 @@ function main(): void {
     if (sessions.takeClosedCount() > 0) gc(true);
   }, SWEEP_INTERVAL_MS).unref();
 
-  const port = parseInt(process.env.MCP_PORT || process.env.PORT || "3000", 10);
+  const port = parseInt(process.env.MCP_PORT || process.env.PORT || "3002", 10);
   app.listen(port, () => {
     console.error(`Whallet MCP Server ${SERVER_VERSION} em http://localhost:${port}/mcp`);
   });

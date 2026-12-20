@@ -19,7 +19,7 @@ export const USER_AGENT = `${SERVER_NAME}/${SERVER_VERSION}`;
 
 // Endereço público do servidor HTTP. É dele que saem o issuer e as URLs dos
 // /.well-known — nunca dos headers da requisição. Localmente:
-// MCP_PUBLIC_URL=http://localhost:3000.
+// MCP_PUBLIC_URL=http://localhost:3002.
 export const PUBLIC_BASE_URL = (process.env.MCP_PUBLIC_URL ?? "https://mcp.whallet.org").replace(/\/$/, "");
 
 /** Tela de chaves de API do dashboard, para onde a página de autorização manda o lojista. */
