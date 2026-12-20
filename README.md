@@ -90,5 +90,3 @@ bun run dev:http     # HTTP com watch
 bun run inspector    # MCP Inspector no stdio
 bun run typecheck && bun run lint && bun run test
 ```
-
-Derivado do [abacatepay-mcp](https://github.com/AbacatePay/abacatepay-mcp) (MIT).
