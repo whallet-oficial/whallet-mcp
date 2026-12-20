@@ -1,0 +1,45 @@
+{
+  "name": "whallet-mcp",
+  "version": "1.0.0",
+  "description": "Servidor MCP da Whallet: cobranças, checkouts, assinaturas, saques e disputas pela API /v1, em stdio ou HTTP (mcp.whallet.org)",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "whallet-mcp": "src/index.ts"
+  },
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "start:http": "bun run src/http-server.ts",
+    "dev": "bun --watch src/index.ts",
+    "dev:http": "bun --watch src/http-server.ts",
+    "inspector": "bunx @modelcontextprotocol/inspector bun src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src/ tests/",
+    "test": "bun test tests/unit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/whallet-oficial/whallet-mcp.git"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.1",
+    "express": "^5.3.0",
+    "minimist": "^1.2.8",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/express": "^5.0.6",
+    "@types/minimist": "^1.2.5",
+    "@typescript-eslint/eslint-plugin": "^8.71.2",
+    "@typescript-eslint/parser": "^8.71.2",
+    "bun-types": "^1.4.3",
+    "eslint": "^10.12.0",
+    "eslint-plugin-security": "^4.2.0",
+    "typescript": "^6.0.3"
+  },
+  "engines": {
+    "bun": ">=1.4.0"
+  }
+}
