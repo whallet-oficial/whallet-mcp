@@ -17,6 +17,19 @@ export function stubFetch(body: unknown, status = 200): FetchCall[] {
   return calls;
 }
 
+/** Each call takes the next step: a status (empty JSON body) or an Error to throw. The last step repeats. */
+export function stubFetchSequence(steps: Array<number | Error>): FetchCall[] {
+  const calls: FetchCall[] = [];
+  if (originalFetch === undefined) originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init: RequestInit = {}) => {
+    calls.push({ url: String(url), init });
+    const step = steps[Math.min(calls.length, steps.length) - 1];
+    if (step instanceof Error) throw step;
+    return new Response("{}", { status: step, headers: { "Content-Type": "application/json" } });
+  }) as typeof globalThis.fetch;
+  return calls;
+}
+
 export function restoreFetch(): void {
   if (originalFetch) {
     globalThis.fetch = originalFetch;
