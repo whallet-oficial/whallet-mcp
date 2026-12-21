@@ -1,6 +1,7 @@
 import express from "express";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { API_KEYS_URL, PUBLIC_BASE_URL, USER_AGENT, WHALLET_API_BASE } from "../config.js";
+import { fetchWhallet } from "../http/api.js";
 import {
   csrfCookie,
   getClientIp,
@@ -326,13 +327,13 @@ function setFormSecurityHeaders(res: Response): void {
 
 async function validateWhalletKey(apiKey: string): Promise<"valid" | "invalid" | "unavailable"> {
   try {
-    const resp = await fetch(`${WHALLET_API_BASE}/stores/get`, {
+    const resp = await fetchWhallet(`${WHALLET_API_BASE}/stores/get`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "User-Agent": USER_AGENT,
       },
-      signal: AbortSignal.timeout(8000),
+      attemptTimeoutMs: 8000,
     });
     if (resp.status === 200) return "valid";
     if (resp.status === 401 || resp.status === 403) {
