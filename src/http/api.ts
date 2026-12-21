@@ -18,6 +18,36 @@ function buildErrorMessage(status: number, bodyText: string): string {
   return `HTTP ${status}: ${detail}`;
 }
 
+const COLD_START_STATUSES = new Set([502, 503, 504]);
+const COLD_START_DELAYS_MS = [1000, 2000, 4000, 8000];
+
+/**
+ * fetch na API da Whallet. Com escala zero, a API responde 502/503 (ou recusa a conexão) enquanto
+ * sobe; só GET repete, porque um POST pode ter chegado antes do erro e repetir duplicaria a cobrança.
+ */
+export async function fetchWhallet(
+  url: string,
+  init: RequestInit & { attemptTimeoutMs?: number },
+  delaysMs: readonly number[] = COLD_START_DELAYS_MS,
+): Promise<Response> {
+  const { attemptTimeoutMs, ...rest } = init;
+  const attempt = () =>
+    fetch(url, attemptTimeoutMs ? { ...rest, signal: AbortSignal.timeout(attemptTimeoutMs) } : rest);
+  if ((rest.method ?? "GET").toUpperCase() !== "GET") return attempt();
+
+  for (const delay of delaysMs) {
+    try {
+      const response = await attempt();
+      if (!COLD_START_STATUSES.has(response.status)) return response;
+      await response.body?.cancel();
+    } catch {
+      // conexão recusada ou timeout: a API ainda está subindo
+    }
+    await Bun.sleep(delay);
+  }
+  return attempt();
+}
+
 export type MakeWhalletRequestOptions = {
   path: string;
   apiKey?: string;
@@ -54,7 +84,7 @@ export async function makeWhalletRequest<T = unknown>(
     Object.assign(headers, userHeaders as Record<string, string>);
   }
 
-  const response = await fetch(url, {
+  const response = await fetchWhallet(url, {
     ...fetchInit,
     headers,
   });
