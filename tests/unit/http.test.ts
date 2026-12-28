@@ -160,8 +160,8 @@ describe("security", () => {
     await client.close();
   });
 
-  test("read-only sessions neither list nor run write tools", async () => {
-    const client = await connect({ "X-MCP-Read-Only": "1" });
+  test.each(["1", "true"])("read-only sessions (%s) neither list nor run write tools", async (value) => {
+    const client = await connect({ "X-MCP-Read-Only": value });
     const { tools } = await client.listTools();
     expect(tools.length).toBeGreaterThan(0);
     expect(tools.every((t) => t.annotations?.readOnlyHint)).toBe(true);

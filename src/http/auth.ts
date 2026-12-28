@@ -1,5 +1,5 @@
 import { Elysia } from "elysia";
-import { PUBLIC_BASE_URL } from "../config.js";
+import { isOn, PUBLIC_BASE_URL } from "../config.js";
 import type { Principal } from "../context.js";
 import { getClientIp } from "../oauth/security.js";
 import { ACCESS_TOKEN_PREFIX, resolveAccessToken } from "../oauth/store.js";
@@ -41,7 +41,7 @@ export function authorizeRequest(request: Request): Principal | Response {
   }
 
   // Quem manda o header só reduz o próprio acesso, nunca aumenta.
-  const readOnly = headers.get("x-mcp-read-only") === "1";
+  const readOnly = isOn(headers.get("x-mcp-read-only"));
 
   if (credential.startsWith(ACCESS_TOKEN_PREFIX)) {
     const principal = resolveAccessToken(credential);

@@ -32,8 +32,13 @@ export const UPLOAD_HOST_SUFFIX = ".r2.cloudflarestorage.com";
 /** Sem MCP_HOST, só a própria máquina alcança o servidor. A imagem Docker define 0.0.0.0. */
 export const BIND_HOST = process.env.MCP_HOST ?? "127.0.0.1";
 
+/** Trava de segurança: qualquer valor liga, menos os que dizem claramente que não. */
+export function isOn(value: string | null | undefined): boolean {
+  return !["", "0", "false", "no", "off"].includes((value ?? "").trim().toLowerCase());
+}
+
 /** stdio: WHALLET_MCP_READ_ONLY=1 registra só as ferramentas de consulta. */
-export const READ_ONLY = process.env.WHALLET_MCP_READ_ONLY === "1";
+export const READ_ONLY = isOn(process.env.WHALLET_MCP_READ_ONLY);
 
 export const SERVER_NAME = "whallet-mcp";
 export const SERVER_VERSION: string = pkg.version;
