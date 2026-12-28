@@ -1,7 +1,7 @@
-import express from "express";
-import type { NextFunction, Request, RequestHandler, Response } from "express";
+import { Elysia } from "elysia";
 import { API_KEYS_URL, PUBLIC_BASE_URL, USER_AGENT, WHALLET_API_BASE } from "../config.js";
 import { fetchWhallet } from "../http/api.js";
+import { parseBody } from "../http/body.js";
 import {
   csrfCookie,
   getClientIp,
@@ -25,291 +25,212 @@ import {
   revokeAccessToken,
 } from "./store.js";
 
-type ExpressWithParsers = {
-  json: (opts?: object) => RequestHandler;
-  urlencoded: (opts?: object) => RequestHandler;
+const CORS_HEADERS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "access-control-allow-headers": "Content-Type, Authorization",
+  "access-control-max-age": "86400",
 };
-const _express = express as unknown as ExpressWithParsers;
-const jsonParser = _express.json();
-const urlencodedParser = _express.urlencoded({ extended: false });
 
-type BodyRequest = Request & { body?: unknown };
+const FORM_SECURITY_HEADERS = {
+  "X-Frame-Options": "DENY",
+  "Content-Security-Policy": "frame-ancestors 'none'",
+};
 
-export const oauthRouter = express.Router();
+export const oauthRoutes = new Elysia({ name: "oauth" })
+  // CORS — all OAuth endpoints must be reachable from browser contexts.
+  // onRequest is global in Elysia, so this covers /mcp and 404s too.
+  .onRequest(({ request, set }) => {
+    Object.assign(set.headers, CORS_HEADERS);
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
+  })
 
-// ---------------------------------------------------------------------------
-// CORS — all OAuth endpoints must be reachable from browser contexts
-// ---------------------------------------------------------------------------
-oauthRouter.use((req: Request, res: Response, next: NextFunction) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
-  res.setHeader("Access-Control-Max-Age", "86400");
-  if (req.method === "OPTIONS") {
-    res.status(204).end();
-    return;
-  }
-  next();
-});
+  // RFC 9728 — OAuth 2.0 Protected Resource Metadata
+  .get("/.well-known/oauth-protected-resource", () => {
+    const base = serverBase();
+    return {
+      resource: `${base}/mcp`,
+      authorization_servers: [base],
+      bearer_methods_supported: ["header"],
+      resource_documentation: "https://github.com/whallet-oficial/whallet-mcp",
+      scopes_supported: ["mcp"],
+    };
+  })
 
-// ---------------------------------------------------------------------------
-// RFC 9728 — OAuth 2.0 Protected Resource Metadata
-// ---------------------------------------------------------------------------
-oauthRouter.get("/.well-known/oauth-protected-resource", (_req: Request, res: Response) => {
-  const base = serverBase();
-  res.json({
-    resource: `${base}/mcp`,
-    authorization_servers: [base],
-    bearer_methods_supported: ["header"],
-    resource_documentation: "https://github.com/whallet-oficial/whallet-mcp",
-    scopes_supported: ["mcp"],
-  });
-});
+  // RFC 8414 — OAuth 2.0 Authorization Server Metadata
+  .get("/.well-known/oauth-authorization-server", () => {
+    const base = serverBase();
+    return {
+      issuer: base,
+      authorization_endpoint: `${base}/authorize`,
+      token_endpoint: `${base}/token`,
+      registration_endpoint: `${base}/register`,
+      response_types_supported: ["code"],
+      grant_types_supported: ["authorization_code"],
+      code_challenge_methods_supported: ["S256"],
+      token_endpoint_auth_methods_supported: ["none"],
+      scopes_supported: ["mcp"],
+      revocation_endpoint: `${base}/revoke`,
+    };
+  })
 
-// ---------------------------------------------------------------------------
-// RFC 8414 — OAuth 2.0 Authorization Server Metadata
-// ---------------------------------------------------------------------------
-oauthRouter.get("/.well-known/oauth-authorization-server", (_req: Request, res: Response) => {
-  const base = serverBase();
-  res.json({
-    issuer: base,
-    authorization_endpoint: `${base}/authorize`,
-    token_endpoint: `${base}/token`,
-    registration_endpoint: `${base}/register`,
-    response_types_supported: ["code"],
-    grant_types_supported: ["authorization_code"],
-    code_challenge_methods_supported: ["S256"],
-    token_endpoint_auth_methods_supported: ["none"],
-    scopes_supported: ["mcp"],
-    revocation_endpoint: `${base}/revoke`,
-  });
-});
+  // Dynamic Client Registration (RFC 7591)
+  .post("/register", ({ body }) => {
+    const { redirect_uris, client_name } = (body ?? {}) as Record<string, unknown>;
 
-// ---------------------------------------------------------------------------
-// Dynamic Client Registration (RFC 7591)
-// ---------------------------------------------------------------------------
-oauthRouter.post("/register", jsonParser, (req: Request, res: Response) => {
-  const body = ((req as BodyRequest).body ?? {}) as Record<string, unknown>;
-  const { redirect_uris, client_name } = body;
-
-  if (!Array.isArray(redirect_uris) || redirect_uris.length === 0) {
-    res.status(400).json({
-      error: "invalid_redirect_uri",
-      error_description: "redirect_uris is required",
-    });
-    return;
-  }
-
-  if (redirect_uris.length > MAX_REDIRECT_URIS) {
-    res.status(400).json({
-      error: "invalid_redirect_uri",
-      error_description: `at most ${MAX_REDIRECT_URIS} redirect_uris are allowed`,
-    });
-    return;
-  }
-
-  if (JSON.stringify(redirect_uris).length > MAX_REDIRECT_URIS_TOTAL_LENGTH) {
-    res.status(400).json({
-      error: "invalid_redirect_uri",
-      error_description: `redirect_uris together must fit in ${MAX_REDIRECT_URIS_TOTAL_LENGTH} characters`,
-    });
-    return;
-  }
-
-  for (const uri of redirect_uris) {
-    const uriError = redirectUriError(uri);
-    if (uriError) {
-      res.status(400).json({ error: "invalid_redirect_uri", error_description: uriError });
-      return;
+    if (!Array.isArray(redirect_uris) || redirect_uris.length === 0) {
+      return oauthError("invalid_redirect_uri", "redirect_uris is required");
     }
-  }
+    if (redirect_uris.length > MAX_REDIRECT_URIS) {
+      return oauthError("invalid_redirect_uri", `at most ${MAX_REDIRECT_URIS} redirect_uris are allowed`);
+    }
+    if (JSON.stringify(redirect_uris).length > MAX_REDIRECT_URIS_TOTAL_LENGTH) {
+      return oauthError(
+        "invalid_redirect_uri",
+        `redirect_uris together must fit in ${MAX_REDIRECT_URIS_TOTAL_LENGTH} characters`,
+      );
+    }
+    for (const uri of redirect_uris) {
+      const uriError = redirectUriError(uri);
+      if (uriError) return oauthError("invalid_redirect_uri", uriError);
+    }
 
-  const client = registerClient(redirect_uris as string[], sanitizeClientName(client_name));
+    const client = registerClient(redirect_uris as string[], sanitizeClientName(client_name));
 
-  res.status(201).json({
-    client_id: client.clientId,
-    redirect_uris: client.redirectUris,
-    client_name: client.clientName,
-    grant_types: ["authorization_code"],
-    response_types: ["code"],
-    token_endpoint_auth_method: "none",
-  });
-});
+    return Response.json({
+      client_id: client.clientId,
+      redirect_uris: client.redirectUris,
+      client_name: client.clientName,
+      grant_types: ["authorization_code"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    }, { status: 201 });
+  }, { parse: parseBody })
 
-// ---------------------------------------------------------------------------
-// Authorization endpoint — GET (show form)
-// ---------------------------------------------------------------------------
-oauthRouter.get("/authorize", (req: Request, res: Response) => {
-  const q = req.query as Record<string, string | undefined>;
-  const {
-    client_id, redirect_uri, code_challenge,
-    code_challenge_method, state, response_type,
-    scope, resource,
-  } = q;
+  // Authorization endpoint — GET (show form)
+  .get("/authorize", ({ request }) => {
+    const {
+      client_id, redirect_uri, code_challenge,
+      code_challenge_method, state, response_type,
+      scope, resource,
+    } = stringFields(Object.fromEntries(new URL(request.url).searchParams));
 
-  const paramError = validateAuthorizeParams({ client_id, redirect_uri, code_challenge, code_challenge_method, response_type });
-  if (paramError) {
-    res.status(400).send(errorPage(paramError));
-    return;
-  }
+    const paramError = validateAuthorizeParams({ client_id, redirect_uri, code_challenge, code_challenge_method, response_type });
+    if (paramError) return htmlPage(errorPage(paramError), 400);
 
-  // redirectUriError also covers clients registered before redirect_uris were validated.
-  const client = getClient(client_id!)!;
-  if (!client.redirectUris.includes(redirect_uri!) || redirectUriError(redirect_uri)) {
-    res.status(400).send(errorPage("Invalid client or redirect URI."));
-    return;
-  }
+    // redirectUriError also covers clients registered before redirect_uris were validated.
+    const client = getClient(client_id!)!;
+    if (!client.redirectUris.includes(redirect_uri!) || redirectUriError(redirect_uri)) {
+      return htmlPage(errorPage("Invalid client or redirect URI."), 400);
+    }
 
-  const csrfToken = newCsrfToken();
-  res.setHeader("Set-Cookie", csrfCookie(csrfToken, PUBLIC_BASE_URL.startsWith("https:")));
-  setFormSecurityHeaders(res);
-  res.send(authorizePage({
-    clientName: client.clientName,
-    csrfToken,
-    clientId: client_id!,
-    redirectUri: redirect_uri!,
-    codeChallenge: code_challenge!,
-    state,
-    scope,
-    resource,
-  }));
-});
-
-// ---------------------------------------------------------------------------
-// Authorization endpoint — POST (process API key submission)
-// ---------------------------------------------------------------------------
-oauthRouter.post("/authorize", urlencodedParser, async (req: Request, res: Response) => {
-  if (isRateLimited(getClientIp(req))) {
-    res.status(429).json({
-      error: "too_many_requests",
-      error_description: "Too many authorization attempts. Try again in 15 minutes.",
-    });
-    return;
-  }
-
-  const body = ((req as BodyRequest).body ?? {}) as Record<string, string | undefined>;
-  const { client_id, redirect_uri, code_challenge, state, api_key, scope, resource, csrf_token } = body;
-
-  if (!verifyCsrf(req, csrf_token)) {
-    setFormSecurityHeaders(res);
-    res.status(400).send(errorPage("Sessão de autorização expirada. Volte ao seu assistente e conecte de novo."));
-    return;
-  }
-
-  if (!client_id || !redirect_uri || !code_challenge || !api_key) {
-    setFormSecurityHeaders(res);
-    res.status(400).send(errorPage("Missing required fields."));
-    return;
-  }
-
-  const client = getClient(client_id);
-  if (!client || !client.redirectUris.includes(redirect_uri) || redirectUriError(redirect_uri)) {
-    setFormSecurityHeaders(res);
-    res.status(400).send(errorPage("Invalid client or redirect URI."));
-    return;
-  }
-
-  const keyCheck = await validateWhalletKey(api_key);
-  if (keyCheck !== "valid") {
-    setFormSecurityHeaders(res);
-    res.send(authorizePage({
+    const csrfToken = newCsrfToken();
+    return htmlPage(authorizePage({
       clientName: client.clientName,
-      csrfToken: csrf_token!,
-      clientId: client_id,
-      redirectUri: redirect_uri,
-      codeChallenge: code_challenge,
+      csrfToken,
+      clientId: client_id!,
+      redirectUri: redirect_uri!,
+      codeChallenge: code_challenge!,
       state,
       scope,
       resource,
-      error: keyCheck === "invalid"
-        ? "Chave de API inválida ou inativa. Confira a chave no dashboard da Whallet."
-        : "Não conseguimos validar sua chave agora. Tente de novo em instantes.",
-    }));
-    return;
-  }
-
-  const code = createAuthCode(client_id, redirect_uri, code_challenge, api_key, scope, resource);
-
-  const base = serverBase();
-  const redirectUrl = new URL(redirect_uri);
-  redirectUrl.searchParams.set("code", code);
-  redirectUrl.searchParams.set("iss", base);   // RFC 9207 — issuer identification
-  if (state) redirectUrl.searchParams.set("state", state);
-
-  res.redirect(redirectUrl.toString());
-});
-
-// ---------------------------------------------------------------------------
-// Token endpoint — exchange code for access token
-// ---------------------------------------------------------------------------
-oauthRouter.post("/token", urlencodedParser, jsonParser, (req: Request, res: Response) => {
-  const body = ((req as BodyRequest).body ?? {}) as Record<string, string | undefined>;
-  const { grant_type, code, redirect_uri, code_verifier, client_id, resource } = body;
-
-  if (grant_type !== "authorization_code") {
-    res.status(400).json({ error: "unsupported_grant_type" });
-    return;
-  }
-
-  if (!code || !redirect_uri || !code_verifier || !client_id) {
-    res.status(400).json({
-      error: "invalid_request",
-      error_description: "Missing required parameters",
+    }), 200, {
+      ...FORM_SECURITY_HEADERS,
+      "Set-Cookie": csrfCookie(csrfToken, PUBLIC_BASE_URL.startsWith("https:")),
     });
-    return;
-  }
+  })
 
-  const entry = consumeAuthCode(code, client_id);
-  if (!entry) {
-    res.status(400).json({
-      error: "invalid_grant",
-      error_description: "Authorization code is invalid or expired",
-    });
-    return;
-  }
+  // Authorization endpoint — POST (process API key submission)
+  .post("/authorize", async ({ request, server, body }) => {
+    if (isRateLimited(getClientIp(request, server))) {
+      return oauthError("too_many_requests", "Too many authorization attempts. Try again in 15 minutes.", 429);
+    }
 
-  if (entry.redirectUri !== redirect_uri) {
-    res.status(400).json({
-      error: "invalid_grant",
-      error_description: "client_id or redirect_uri mismatch",
-    });
-    return;
-  }
+    const { client_id, redirect_uri, code_challenge, state, api_key, scope, resource, csrf_token } = stringFields(body);
 
-  // RFC 8707: resource sent in token request must match what was authorized
-  if (entry.resource && resource && entry.resource !== resource) {
-    res.status(400).json({
-      error: "invalid_target",
-      error_description: "resource parameter does not match the authorized resource",
-    });
-    return;
-  }
+    if (!verifyCsrf(request, csrf_token)) {
+      return htmlPage(
+        errorPage("Sessão de autorização expirada. Volte ao seu assistente e conecte de novo."),
+        400,
+        FORM_SECURITY_HEADERS,
+      );
+    }
 
-  if (!verifyPkce(code_verifier, entry.codeChallenge)) {
-    res.status(400).json({
-      error: "invalid_grant",
-      error_description: "PKCE verification failed",
-    });
-    return;
-  }
+    if (!client_id || !redirect_uri || !code_challenge || !api_key) {
+      return htmlPage(errorPage("Missing required fields."), 400, FORM_SECURITY_HEADERS);
+    }
 
-  const tokenResponse: Record<string, string> = {
-    access_token: issueAccessToken(entry.clientId, entry.apiKey, entry.scope),
-    token_type: "bearer",
-  };
-  if (entry.scope) tokenResponse.scope = entry.scope;
+    const client = getClient(client_id);
+    if (!client || !client.redirectUris.includes(redirect_uri) || redirectUriError(redirect_uri)) {
+      return htmlPage(errorPage("Invalid client or redirect URI."), 400, FORM_SECURITY_HEADERS);
+    }
 
-  res.json(tokenResponse);
-});
+    const keyCheck = await validateWhalletKey(api_key);
+    if (keyCheck !== "valid") {
+      return htmlPage(authorizePage({
+        clientName: client.clientName,
+        csrfToken: csrf_token!,
+        clientId: client_id,
+        redirectUri: redirect_uri,
+        codeChallenge: code_challenge,
+        state,
+        scope,
+        resource,
+        error: keyCheck === "invalid"
+          ? "Chave de API inválida ou inativa. Confira a chave no dashboard da Whallet."
+          : "Não conseguimos validar sua chave agora. Tente de novo em instantes.",
+      }), 200, FORM_SECURITY_HEADERS);
+    }
 
-// ---------------------------------------------------------------------------
-// Token revocation (RFC 7009) — always 200, even for unknown tokens.
-// ---------------------------------------------------------------------------
-oauthRouter.post("/revoke", urlencodedParser, jsonParser, (req: Request, res: Response) => {
-  const body = ((req as BodyRequest).body ?? {}) as Record<string, string | undefined>;
-  if (body.token?.startsWith(ACCESS_TOKEN_PREFIX)) revokeAccessToken(body.token);
-  res.status(200).end();
-});
+    const code = createAuthCode(client_id, redirect_uri, code_challenge, api_key, scope, resource);
+
+    const redirectUrl = new URL(redirect_uri);
+    redirectUrl.searchParams.set("code", code);
+    redirectUrl.searchParams.set("iss", serverBase());   // RFC 9207 — issuer identification
+    if (state) redirectUrl.searchParams.set("state", state);
+
+    return new Response(null, { status: 302, headers: { Location: redirectUrl.toString() } });
+  }, { parse: parseBody })
+
+  // Token endpoint — exchange code for access token
+  .post("/token", ({ body }) => {
+    const { grant_type, code, redirect_uri, code_verifier, client_id, resource } = stringFields(body);
+
+    if (grant_type !== "authorization_code") return oauthError("unsupported_grant_type");
+
+    if (!code || !redirect_uri || !code_verifier || !client_id) {
+      return oauthError("invalid_request", "Missing required parameters");
+    }
+
+    const entry = consumeAuthCode(code, client_id);
+    if (!entry) return oauthError("invalid_grant", "Authorization code is invalid or expired");
+
+    if (entry.redirectUri !== redirect_uri) {
+      return oauthError("invalid_grant", "client_id or redirect_uri mismatch");
+    }
+
+    // RFC 8707: resource sent in token request must match what was authorized
+    if (entry.resource && resource && entry.resource !== resource) {
+      return oauthError("invalid_target", "resource parameter does not match the authorized resource");
+    }
+
+    if (!verifyPkce(code_verifier, entry.codeChallenge)) {
+      return oauthError("invalid_grant", "PKCE verification failed");
+    }
+
+    return {
+      access_token: issueAccessToken(entry.clientId, entry.apiKey, entry.scope),
+      token_type: "bearer",
+      ...(entry.scope ? { scope: entry.scope } : {}),
+    };
+  }, { parse: parseBody })
+
+  // Token revocation (RFC 7009) — always 200, even for unknown tokens.
+  .post("/revoke", ({ body }) => {
+    const { token } = stringFields(body);
+    if (token?.startsWith(ACCESS_TOKEN_PREFIX)) revokeAccessToken(token);
+    return new Response(null, { status: 200 });
+  }, { parse: parseBody });
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -320,9 +241,18 @@ export function serverBase(): string {
   return PUBLIC_BASE_URL;
 }
 
-function setFormSecurityHeaders(res: Response): void {
-  res.setHeader("X-Frame-Options", "DENY");
-  res.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
+function oauthError(error: string, description?: string, status = 400): Response {
+  return Response.json({ error, error_description: description }, { status });
+}
+
+function htmlPage(html: string, status: number, headers: Record<string, string> = {}): Response {
+  return new Response(html, { status, headers: { "Content-Type": "text/html; charset=utf-8", ...headers } });
+}
+
+/** O corpo pode vir em JSON: só passa o que é texto, que é o que o OAuth define. */
+function stringFields(body: unknown): Record<string, string | undefined> {
+  if (typeof body !== "object" || body === null) return {};
+  return Object.fromEntries(Object.entries(body).filter(([, value]) => typeof value === "string"));
 }
 
 async function validateWhalletKey(apiKey: string): Promise<"valid" | "invalid" | "unavailable"> {

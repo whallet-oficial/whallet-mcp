@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { Server } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { WHALLET_API_BASE } from "../../src/config.js";
 import { createApp } from "../../src/http-server.js";
+import { MAX_BODY_BYTES } from "../../src/http/body.js";
 import { TOOL_KINDS } from "../../src/tools/index.js";
 
 const KEY = "whk_test_http_123";
@@ -19,23 +19,21 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   return realFetch(input as RequestInfo, init);
 }) as typeof globalThis.fetch;
 
-let server: Server;
+let server: Bun.Server<unknown>;
 let base = "";
 let closeSessions: () => Promise<void>;
 
 beforeAll(async () => {
   const { app, sessions } = createApp();
   closeSessions = () => sessions.closeAll();
-  await new Promise<void>((resolve) => {
-    server = app.listen(0, () => resolve());
-  });
-  const addr = server.address();
-  base = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+  app.listen(0);
+  server = app.server!;
+  base = `http://127.0.0.1:${server.port}`;
 });
 
 afterAll(async () => {
   await closeSessions();
-  server?.close();
+  await server?.stop(true);
   globalThis.fetch = realFetch;
 });
 
@@ -118,5 +116,36 @@ describe("HTTP edges", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
     expect(res.status).toBe(404);
+  });
+
+  test("body over the limit → 413, even without Content-Length", async () => {
+    const chunk = new Uint8Array(1024 * 1024).fill(32);
+    const chunks = MAX_BODY_BYTES / chunk.byteLength + 1;
+    const res = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" },
+      body: new ReadableStream({
+        start(controller) {
+          for (let i = 0; i < chunks; i++) controller.enqueue(chunk);
+          controller.close();
+        },
+      }),
+    });
+    expect(res.status).toBe(413);
+    expect((await res.json()).error.code).toBe(-32600);
+  });
+
+  test("CORS preflight is answered on every route, without auth", async () => {
+    for (const path of ["/mcp", "/token", "/register"]) {
+      const res = await fetch(`${base}${path}`, { method: "OPTIONS" });
+      expect(res.status).toBe(204);
+      expect(res.headers.get("access-control-allow-origin")).toBe("*");
+    }
+  });
+
+  test("unknown route → 404 in plain text", async () => {
+    const res = await fetch(`${base}/nope`);
+    expect(res.status).toBe(404);
+    expect(res.headers.get("content-type")).toContain("text/plain");
   });
 });

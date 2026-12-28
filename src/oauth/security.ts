@@ -1,6 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { setInterval } from "node:timers";
-import type { Request } from "express";
 
 // ---------------------------------------------------------------------------
 // Client IP
@@ -10,13 +9,15 @@ import type { Request } from "express";
 // e só com MCP_TRUST_PROXY=1 (sem proxy na frente, o header inteiro é do cliente).
 // ---------------------------------------------------------------------------
 
-export function getClientIp(req: Request): string {
+type IpSource = { requestIP(request: Request): { address: string } | null };
+
+export function getClientIp(req: Request, server: IpSource | null): string {
   if (process.env.MCP_TRUST_PROXY === "1") {
-    const hops = req.get("x-forwarded-for")?.split(",").map((hop) => hop.trim()).filter(Boolean);
+    const hops = req.headers.get("x-forwarded-for")?.split(",").map((hop) => hop.trim()).filter(Boolean);
     const last = hops?.at(-1);
     if (last) return last;
   }
-  return req.socket?.remoteAddress ?? "unknown";
+  return server?.requestIP(req)?.address ?? "unknown";
 }
 
 // ---------------------------------------------------------------------------
@@ -85,7 +86,7 @@ export function csrfCookie(token: string, secure: boolean): string {
 }
 
 export function readCookie(req: Request, name: string): string | undefined {
-  const raw = req.headers.cookie;
+  const raw = req.headers.get("cookie");
   if (!raw) return undefined;
   for (const part of raw.split(";")) {
     const eq = part.indexOf("=");

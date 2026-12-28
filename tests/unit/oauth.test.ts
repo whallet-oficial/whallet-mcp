@@ -1,11 +1,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
-import type { Server } from "node:http";
-import express from "express";
-import type { Request, Response } from "express";
+import { Elysia } from "elysia";
 import { PUBLIC_BASE_URL, WHALLET_API_BASE } from "../../src/config.js";
-import { validateApiKeyMiddleware } from "../../src/http/middleware.js";
-import { oauthRouter } from "../../src/oauth/routes.js";
+import { apiKeyAuth } from "../../src/http/auth.js";
+import { oauthRoutes } from "../../src/oauth/routes.js";
 import * as security from "../../src/oauth/security.js";
 
 const VICTIM_KEY = "whk_victim_key_123";
@@ -26,24 +24,21 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   return realFetch(input as RequestInfo, init);
 }) as typeof globalThis.fetch;
 
-let server: Server;
+let server: Bun.Server<unknown>;
 let base = "";
 
 beforeAll(async () => {
-  const app = express();
-  app.use(oauthRouter);
-  app.use("/mcp", validateApiKeyMiddleware, (req: Request, res: Response) => {
-    res.json({ key: (req as Request & { validatedApiKey?: string }).validatedApiKey });
-  });
-  await new Promise<void>((resolve) => {
-    server = app.listen(0, () => resolve());
-  });
-  const addr = server.address();
-  base = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+  const app = new Elysia()
+    .use(oauthRoutes)
+    .use(apiKeyAuth)
+    .get("/mcp", ({ validatedApiKey }) => ({ key: validatedApiKey }));
+  app.listen(0);
+  server = app.server!;
+  base = `http://127.0.0.1:${server.port}`;
 });
 
-afterAll(() => {
-  server?.close();
+afterAll(async () => {
+  await server?.stop(true);
   globalThis.fetch = realFetch;
 });
 
@@ -325,25 +320,22 @@ describe("authorization flow", () => {
 
 describe("client IP", () => {
   function req(headers: Record<string, string>) {
-    const lower = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
-    return {
-      get: (name: string) => lower[name.toLowerCase()],
-      socket: { remoteAddress: "10.0.0.9" },
-    } as unknown as Request;
+    return new Request("http://localhost/authorize", { headers });
   }
+  const direct = { requestIP: () => ({ address: "10.0.0.9" }) };
 
   afterEach(() => {
     delete process.env.MCP_TRUST_PROXY;
   });
 
   test("without MCP_TRUST_PROXY, X-Forwarded-For is ignored", () => {
-    expect(security.getClientIp(req({ "X-Forwarded-For": "1.2.3.4" }))).toBe("10.0.0.9");
+    expect(security.getClientIp(req({ "X-Forwarded-For": "1.2.3.4" }), direct)).toBe("10.0.0.9");
   });
 
   test("behind the Container Apps ingress, only the hop the proxy appended counts", () => {
     process.env.MCP_TRUST_PROXY = "1";
-    expect(security.getClientIp(req({ "X-Forwarded-For": "6.6.6.6, 1.2.3.4" }))).toBe("1.2.3.4");
-    expect(security.getClientIp(req({}))).toBe("10.0.0.9");
+    expect(security.getClientIp(req({ "X-Forwarded-For": "6.6.6.6, 1.2.3.4" }), direct)).toBe("1.2.3.4");
+    expect(security.getClientIp(req({}), direct)).toBe("10.0.0.9");
   });
 });
 
