@@ -8,10 +8,15 @@ export interface Principal {
   proven?: boolean;
 }
 
-/** Identifica o dono sem expor a chave: serve para log e para prender a sessão a quem a abriu. */
-export function principalId({ apiKey, readOnly }: Principal): string {
-  const hash = createHash("sha256").update(`whallet-mcp:${apiKey}`).digest("hex").slice(0, 16);
-  return readOnly ? `${hash}:read` : hash;
+/** Identifica a chave sem expor o valor, seja qual for o acesso. */
+export function keyId({ apiKey }: Principal): string {
+  return createHash("sha256").update(`whallet-mcp:${apiKey}`).digest("hex").slice(0, 16);
+}
+
+/** Identifica o dono, chave e acesso: serve para log e para prender a sessão a quem a abriu. */
+export function principalId(principal: Principal): string {
+  const hash = keyId(principal);
+  return principal.readOnly ? `${hash}:read` : hash;
 }
 
 /** Per MCP streamable session id → API key (HTTP multi-tenant). */

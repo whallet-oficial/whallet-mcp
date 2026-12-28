@@ -7,7 +7,7 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { Elysia } from "elysia";
 import { startAxiom } from "./axiom.js";
 import { BIND_HOST, SERVER_VERSION } from "./config.js";
-import { principalId, setSessionApiKey, type Principal } from "./context.js";
+import { keyId, principalId, setSessionApiKey, type Principal } from "./context.js";
 import { checkApiKey } from "./http/api.js";
 import { apiKeyAuth, auditDenied, authorizeRequest, unauthorized } from "./http/auth.js";
 import {
@@ -128,11 +128,11 @@ function mcpRoutes(sessions: SessionStore) {
       const parsedBody = body ?? undefined;
       const sessionId = request.headers.get("mcp-session-id");
 
-      auditRequest(parsedBody, principal, sessionId);
-
       if (sessionId) {
         const transport = sessions.get(sessionId, principalId(principal));
         if (!transport) return unknownSession(principal);
+        // Só depois de achar a sessão: antes, uma chave inventada encheria o log.
+        auditRequest(parsedBody, principal, sessionId);
         if (!sessions.isVerified(sessionId)) void verifyLater(sessions, sessionId, principal.apiKey);
         return releaseWhenSent(request, await transport.handleRequest(request, { parsedBody }));
       }
@@ -158,7 +158,7 @@ function mcpRoutes(sessions: SessionStore) {
         // Sessão desconhecida: o handler responde 404, que faz o cliente reconectar, seja qual for o tamanho do corpo.
         if (sessionId !== null && !sessions.get(sessionId, owner)) return null;
         const verified = sessionId !== null && sessions.isVerified(sessionId);
-        return (verified ? parseVerified : parseUnverified)(context, owner);
+        return (verified ? parseVerified : parseUnverified)(context, keyId(principal));
       },
     })
     .get("/mcp", handleSessionRequest)

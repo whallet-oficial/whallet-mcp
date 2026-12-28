@@ -175,6 +175,43 @@ describe("security", () => {
     }
   });
 
+  test("calls on an unknown session are not logged one by one", async () => {
+    const events: AuditEvent[] = [];
+    const stop = onAudit((event) => events.push(event));
+    const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "getStore", arguments: {} } };
+    await post({ Authorization: `Bearer ${KEY}`, "mcp-session-id": crypto.randomUUID() }, Array.from({ length: 100 }, () => call));
+    stop();
+    expect(events.map((e) => e.event)).toEqual(["session.unknown"]);
+  });
+
+  test("one key holds one large-body slot, whatever its access", async () => {
+    const readOnly = { Authorization: `Bearer ${KEY}`, "X-MCP-Read-Only": "1" };
+    const full = { Authorization: `Bearer ${KEY}` };
+    const open = async (headers: Record<string, string>) => ({ ...headers, "mcp-session-id": (await post(headers, INITIALIZE)).headers.get("mcp-session-id")! });
+    const [a, b, other] = await Promise.all([open(full), open(readOnly), open({ Authorization: `Bearer ${OTHER_KEY}` })]);
+    const chunk = new Uint8Array(1.5 * 1024 * 1024).fill(32);
+    let finish = () => {};
+    const stalled = fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...a },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(chunk);
+          finish = () => {
+            controller.enqueue(new TextEncoder().encode('{"jsonrpc":"2.0","id":1,"method":"ping"}'));
+            controller.close();
+          };
+        },
+      }),
+    });
+    await Bun.sleep(100);
+    const big = { jsonrpc: "2.0", id: 2, method: "ping", params: { _meta: { pad: "x".repeat(1.5 * 1024 * 1024) } } };
+    expect((await post(b, big)).status).toBe(503);
+    expect((await post(other, big)).status).toBe(200);
+    finish();
+    expect((await stalled).status).toBe(200);
+  });
+
   test("a large body on an expired session gets the 404 that makes the client reconnect", async () => {
     const res = await post({ Authorization: `Bearer ${KEY}`, "mcp-session-id": crypto.randomUUID() }, { pad: "x".repeat(200_000) });
     expect(res.status).toBe(404);
