@@ -7,7 +7,7 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { Elysia } from "elysia";
 import { startAxiom } from "./axiom.js";
 import { BIND_HOST, SERVER_VERSION } from "./config.js";
-import { keyId, principalId, setSessionApiKey, type Principal } from "./context.js";
+import { isSessionUnverified, keyId, principalId, setSessionApiKey, type Principal } from "./context.js";
 import { checkApiKey } from "./http/api.js";
 import { apiKeyAuth, auditDenied, authorizeRequest, unauthorized } from "./http/auth.js";
 import {
@@ -80,7 +80,7 @@ async function openSession(sessions: SessionStore, principal: Principal, verifie
     onsessioninitialized: (sid) => {
       sessions.add(sid, transport, [transport, server], owner, verified);
       setSessionApiKey(sid, principal.apiKey);
-      audit("session.open", { principal: owner, session: sessionRef(sid), verified });
+      audit("session.open", { principal: owner, session: sessionRef(sid), verified }, !verified);
       if (!verified) void verifyLater(sessions, sid, principal.apiKey);
     },
   });
@@ -104,7 +104,7 @@ function auditRequest(body: unknown, principal: Principal, sessionId: string | n
       args: safeArgs(message.params?.arguments),
       principal: principalId(principal),
       session: sessionRef(sessionId),
-    });
+    }, isSessionUnverified(sessionId ?? undefined));
   }
 }
 

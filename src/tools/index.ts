@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { principalId } from "../context.js";
+import { isSessionUnverified, principalId } from "../context.js";
 import { UserFacingError } from "../errors.js";
 import { scrubText, stripInvisible } from "../redact.js";
 import { audit, safeArgs, sessionRef } from "../telemetry.js";
@@ -156,7 +156,7 @@ export function registerAllTools(server: McpServer, { readOnly = false }: { read
           error: result.isError ? scrubText(content[0]?.text.split("\n")[0] ?? "").slice(0, 200) : undefined,
           responseChars: content.reduce((sum, part) => sum + part.text.length, 0),
           ms: Math.round(performance.now() - started),
-        });
+        }, isSessionUnverified(extra.sessionId));
         return { ...result, content };
       });
     },
