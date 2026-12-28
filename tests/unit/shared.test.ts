@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { apiKeyParam, buildQuery, paginationHint, toolError } from "../../src/tools/shared.js";
+import { UserFacingError } from "../../src/errors.js";
+import { buildQuery, paginationHint, toolError } from "../../src/tools/shared.js";
 
 describe("buildQuery", () => {
   test("omits undefined, null and empty string", () => {
@@ -26,22 +27,14 @@ describe("paginationHint", () => {
 });
 
 describe("toolError", () => {
-  test("Error → uses message and flags isError", () => {
-    const result = toolError(new Error("boom"));
+  test("UserFacingError → uses the message and flags isError", () => {
+    const result = toolError(new UserFacingError("boom"));
     expect(result.content[0].text).toBe("boom");
     expect(result.isError).toBe(true);
   });
-  test("non-Error → default message", () => {
-    expect(toolError(42).content[0].text).toBe("Erro desconhecido");
-  });
-});
-
-describe("apiKeyParam", () => {
-  test("description mentions WHALLET_API_KEY", () => {
-    const d = apiKeyParam().description as string;
-    expect(d).toContain("WHALLET_API_KEY");
-  });
-  test("is optional", () => {
-    expect((apiKeyParam() as any)._def.type).toBe("optional");
+  test("any other error stays in the log", () => {
+    const result = toolError(new Error("connect ECONNREFUSED 10.0.0.4"));
+    expect(result.content[0].text).not.toContain("10.0.0.4");
+    expect(result.isError).toBe(true);
   });
 });

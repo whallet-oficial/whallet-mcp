@@ -10,7 +10,6 @@ import { registerSubscriptionTools } from "../../src/tools/subscriptions.js";
 import { registerTransparentTools } from "../../src/tools/transparents.js";
 import { registerWebhookTools } from "../../src/tools/webhooks.js";
 
-const KEY = "whk_test_secret_123";
 const BASE = "https://api.whallet.org/v1";
 afterEach(() => restoreFetch());
 
@@ -44,7 +43,7 @@ describe("checkouts and payment links", () => {
     const pix = { discount: { kind: "PERCENTAGE", value: 500, stackWithCoupons: false } };
     expect(accepts(create, { items, pix, customerId: "cust_1" })).toBe(true);
     const calls = stubFetch({ data: { id: "bill_1", url: "https://pay/bill_1", status: "PENDING", amount: 1000 } });
-    await create.handler({ apiKey: KEY, items, pix, customerId: "cust_1", coupons: [] }, {});
+    await create.handler({ items, pix, customerId: "cust_1", coupons: [] }, {});
     expect(calls[0].url).toBe(`${BASE}/checkouts/create`);
     expect(body(calls[0])).toEqual({ items, customerId: "cust_1", pix });
   });
@@ -63,7 +62,7 @@ describe("transparents", () => {
     const create = tool(registerTransparentTools, "createTransparentPix");
     expect("splits" in create.schema).toBe(false);
     const calls = stubFetch({ data: { id: "pix_char_1", status: "PENDING", brCode: "000201", brCodeBase64: "data:" } });
-    await create.handler({ apiKey: KEY, amount: 1000, coupon: "DESC10" }, {});
+    await create.handler({ amount: 1000, coupon: "DESC10" }, {});
     expect(body(calls[0])).toEqual({ method: "PIX", data: { amount: 1000, coupon: "DESC10" } });
   });
 
@@ -107,7 +106,7 @@ describe("disputes", () => {
   test("listDisputes repeats status in the query", async () => {
     const list = tool(registerDisputeTools, "listDisputes");
     const calls = stubFetch({ data: [], pagination: { hasMore: false } });
-    await list.handler({ apiKey: KEY, status: ["ACCEPTED", "REJECTED"], limit: 5 }, {});
+    await list.handler({ status: ["ACCEPTED", "REJECTED"], limit: 5 }, {});
     expect(calls[0].url).toBe(`${BASE}/disputes/list?limit=5&status=ACCEPTED&status=REJECTED`);
   });
 
@@ -119,19 +118,19 @@ describe("disputes", () => {
     globalThis.fetch = (async (url: unknown, init: RequestInit = {}) => {
       calls.push({ url: String(url), init });
       if (String(url).endsWith("/disputes/evidence")) {
-        return Response.json({ data: { id: "devi_1", uploadUrl: "https://files.example/upload?sig=1" } });
+        return Response.json({ data: { id: "devi_1", uploadUrl: "https://acc.r2.cloudflarestorage.com/upload?sig=1" } });
       }
-      if (String(url).startsWith("https://files.example")) return new Response(null, { status: 200 });
+      if (String(url).startsWith("https://acc.r2.cloudflarestorage.com")) return new Response(null, { status: 200 });
       return Response.json({ data: { id: "devi_1", status: "QUEUED" } });
     }) as typeof globalThis.fetch;
     try {
       const result = await submit.handler(
-        { apiKey: KEY, disputeId: "dsp_1", fileName: "comprovante.pdf", contentType: "application/pdf", contentBase64: content.toString("base64") },
+        { disputeId: "dsp_1", fileName: "comprovante.pdf", contentType: "application/pdf", contentBase64: content.toString("base64") },
         {},
       );
       expect(calls.map((c) => c.url)).toEqual([
         `${BASE}/disputes/evidence`,
-        "https://files.example/upload?sig=1",
+        "https://acc.r2.cloudflarestorage.com/upload?sig=1",
         `${BASE}/disputes/evidence/confirm`,
       ]);
       expect(body(calls[0])).toEqual({ disputeId: "dsp_1", fileName: "comprovante.pdf", contentType: "application/pdf", fileSize: content.length });
@@ -147,7 +146,7 @@ describe("disputes", () => {
     const submit = tool(registerDisputeTools, "submitDisputeEvidence");
     const calls = stubFetch({ data: {} });
     const result = (await submit.handler(
-      { apiKey: KEY, disputeId: "dsp_1", fileName: "foto.png", contentType: "application/pdf", contentBase64: "AAAA" },
+      { disputeId: "dsp_1", fileName: "foto.png", contentType: "application/pdf", contentBase64: "AAAA" },
       {},
     )) as { isError?: boolean };
     expect(result.isError).toBe(true);

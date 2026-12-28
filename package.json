@@ -1,6 +1,6 @@
 {
   "name": "whallet-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Servidor MCP da Whallet: cobranças, checkouts, assinaturas, saques e disputas pela API /v1, em stdio ou HTTP (mcp.whallet.org)",
   "type": "module",
   "private": true,
@@ -23,21 +23,20 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.1",
-    "express": "^5.3.0",
-    "minimist": "^1.2.8",
-    "zod": "^4.6.7"
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "elysia": "1.4.34",
+    "minimist": "1.2.8",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
-    "@types/express": "^5.0.6",
-    "@types/minimist": "^1.2.5",
-    "@typescript-eslint/eslint-plugin": "^8.71.2",
-    "@typescript-eslint/parser": "^8.71.2",
-    "bun-types": "^1.4.3",
-    "eslint": "^10.12.0",
-    "eslint-plugin-security": "^4.2.0",
-    "typescript": "^6.0.3"
+    "@eslint/js": "10.0.1",
+    "@types/minimist": "1.2.5",
+    "@typescript-eslint/eslint-plugin": "8.76.0",
+    "@typescript-eslint/parser": "8.76.0",
+    "bun-types": "1.5.0",
+    "eslint": "10.17.0",
+    "eslint-plugin-security": "4.2.1",
+    "typescript": "6.0.3"
   },
   "engines": {
     "bun": ">=1.4.0"

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { makeWhalletRequest } from "../http/api.js";
-import { apiKeyParam, buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
+import { buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
 
 const webhookEvent = z.enum([
   "checkout.completed",
@@ -30,7 +30,6 @@ export function registerWebhookTools(server: ToolRegistrar) {
     "createWebhook",
     "Cria um webhook para receber eventos da loja. O endpoint precisa ser HTTPS público (IP privado é recusado).",
     {
-      apiKey: apiKeyParam(),
       name: z.string().describe("Nome identificador do webhook."),
       endpoint: z.string().url().describe("URL HTTPS que recebe as notificações."),
       secret: z
@@ -44,7 +43,6 @@ export function registerWebhookTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: "/webhooks/create",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify({
@@ -68,7 +66,6 @@ export function registerWebhookTools(server: ToolRegistrar) {
     "listWebhooks",
     "Lista webhooks da loja com paginação.",
     {
-      apiKey: apiKeyParam(),
       search: z.string().optional(),
       after: z.string().optional(),
       before: z.string().optional(),
@@ -86,7 +83,6 @@ export function registerWebhookTools(server: ToolRegistrar) {
             before: p.before,
             id: p.id,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -104,7 +100,6 @@ export function registerWebhookTools(server: ToolRegistrar) {
     "getWebhook",
     "Busca um webhook por id.",
     {
-      apiKey: apiKeyParam(),
       id: z.string().describe("ID do webhook (webh_...)."),
     },
     async (params, extra) => {
@@ -112,7 +107,6 @@ export function registerWebhookTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/webhooks/get${buildQuery({ id: p.id })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -127,7 +121,6 @@ export function registerWebhookTools(server: ToolRegistrar) {
     "deleteWebhook",
     "Remove um webhook da loja (irreversível).",
     {
-      apiKey: apiKeyParam(),
       id: z.string().describe("ID do webhook (webh_...)."),
     },
     async (params, extra) => {
@@ -135,7 +128,6 @@ export function registerWebhookTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/webhooks/delete${buildQuery({ id: p.id })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: "{}",

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { makeWhalletRequest } from "../http/api.js";
-import { apiKeyParam, buildQuery, listParams, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
+import { buildQuery, listParams, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
 
 const pixDest = z
   .object({
@@ -14,7 +14,6 @@ export function registerPixSendTools(server: ToolRegistrar) {
     "sendPix",
     "MOVE DINHEIRO: com uma chave de produção (whk_ sem test_), envia um PIX real e irreversível. Confirme valor e chave de destino com o usuário antes. Envia PIX para a chave de um terceiro (fornecedor, parceiro); para sacar para a própria conta, use createPayout. A taxa é descontada do valor. Repetir o mesmo externalId com o mesmo valor devolve o envio que já existe, em qualquer status, em vez de mandar outro PIX: depois de um timeout, chame de novo com o mesmo externalId. Com outro valor dá erro. Se o envio voltou FAILED, tente de novo com outro externalId. No Modo Teste nenhum PIX sai: o pedido é validado e, se válido, responde 400.",
     {
-      apiKey: apiKeyParam(),
       externalId: z
         .string()
         .describe("Obrigatório: identificador único no seu sistema; é ele que evita envio em dobro."),
@@ -34,7 +33,6 @@ export function registerPixSendTools(server: ToolRegistrar) {
 
         const res = await makeWhalletRequest<any>({
           path: "/pix/send",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify(body),
@@ -50,7 +48,6 @@ export function registerPixSendTools(server: ToolRegistrar) {
     "getPixTransaction",
     "Busca um envio PIX pelo id (obrigatório); externalId é apenas informativo adicional.",
     {
-      apiKey: apiKeyParam(),
       id: z.string(),
       externalId: z.string().optional(),
     },
@@ -59,7 +56,6 @@ export function registerPixSendTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/pix/get${buildQuery({ id: p.id, externalId: p.externalId })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -74,7 +70,6 @@ export function registerPixSendTools(server: ToolRegistrar) {
     "listPixTransactions",
     "Lista os PIX enviados a terceiros, com paginação.",
     {
-      apiKey: apiKeyParam(),
       ...listParams,
       id: z.string().optional(),
       externalId: z.string().optional(),
@@ -92,7 +87,6 @@ export function registerPixSendTools(server: ToolRegistrar) {
             id: p.id,
             externalId: p.externalId,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });

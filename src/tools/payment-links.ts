@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { makeWhalletRequest } from "../http/api.js";
 import {
-  apiKeyParam,
   buildQuery,
   checkoutCreateBody,
   checkoutCreateShape,
@@ -16,7 +15,6 @@ export function registerPaymentLinkTools(server: ToolRegistrar) {
     "createPaymentLink",
     "Cria link de pagamento reutilizável (MULTIPLE_PAYMENTS) com produtos já cadastrados. Não aceita customerId: cada pagamento identifica o próprio cliente.",
     {
-      apiKey: apiKeyParam(),
       ...checkoutCreateShape,
     },
     async (params, extra) => {
@@ -26,7 +24,6 @@ export function registerPaymentLinkTools(server: ToolRegistrar) {
 
         const res = await makeWhalletRequest<any>({
           path: "/payment-links/create",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify(body),
@@ -45,7 +42,6 @@ export function registerPaymentLinkTools(server: ToolRegistrar) {
     "listPaymentLinks",
     "Lista links de pagamento.",
     {
-      apiKey: apiKeyParam(),
       after: z.string().optional(),
       before: z.string().optional(),
       limit: z.number().min(1).max(100).optional(),
@@ -71,7 +67,6 @@ export function registerPaymentLinkTools(server: ToolRegistrar) {
             startDate: p.startDate,
             endDate: p.endDate,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -88,7 +83,6 @@ export function registerPaymentLinkTools(server: ToolRegistrar) {
     "getPaymentLink",
     "Busca link de pagamento por id, externalId ou method.",
     {
-      apiKey: apiKeyParam(),
       id: z.string().optional(),
       externalId: z.string().optional(),
       method: checkoutMethodFilter.optional(),
@@ -102,7 +96,6 @@ export function registerPaymentLinkTools(server: ToolRegistrar) {
             externalId: p.externalId,
             method: p.method,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -117,7 +110,6 @@ export function registerPaymentLinkTools(server: ToolRegistrar) {
     "deletePaymentLink",
     "Remove um link de pagamento (irreversível).",
     {
-      apiKey: apiKeyParam(),
       id: z.string(),
     },
     async (params, extra) => {
@@ -125,7 +117,6 @@ export function registerPaymentLinkTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/payment-links/delete${buildQuery({ id: p.id })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: "{}",
@@ -141,7 +132,6 @@ export function registerPaymentLinkTools(server: ToolRegistrar) {
     "refundPaymentLink",
     "Reembolsa integralmente um pagamento Pix feito por um link, devolvendo o dinheiro ao cliente. Use o pix_char_ do pagamento, não o bill_ do link; boleto não pode ser reembolsado.",
     {
-      apiKey: apiKeyParam(),
       id: z.string().describe("ID público do pagamento (char_/pix_char_/card_)."),
       reason: z.string().max(500).optional().describe("Motivo do reembolso."),
     },
@@ -152,7 +142,6 @@ export function registerPaymentLinkTools(server: ToolRegistrar) {
         if (p.reason) body.reason = p.reason;
         const res = await makeWhalletRequest<any>({
           path: "/payment-links/refund",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify(body),

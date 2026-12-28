@@ -1,11 +1,10 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
-import type { Server } from "node:http";
-import express from "express";
-import type { Request, Response } from "express";
+import { Elysia } from "elysia";
 import { PUBLIC_BASE_URL, WHALLET_API_BASE } from "../../src/config.js";
-import { validateApiKeyMiddleware } from "../../src/http/middleware.js";
-import { oauthRouter } from "../../src/oauth/routes.js";
+import { apiKeyAuth } from "../../src/http/auth.js";
+import { seal } from "../../src/oauth/crypto.js";
+import { oauthRoutes } from "../../src/oauth/routes.js";
 import * as security from "../../src/oauth/security.js";
 
 const VICTIM_KEY = "whk_victim_key_123";
@@ -26,24 +25,21 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   return realFetch(input as RequestInfo, init);
 }) as typeof globalThis.fetch;
 
-let server: Server;
+let server: Bun.Server<unknown>;
 let base = "";
 
 beforeAll(async () => {
-  const app = express();
-  app.use(oauthRouter);
-  app.use("/mcp", validateApiKeyMiddleware, (req: Request, res: Response) => {
-    res.json({ key: (req as Request & { validatedApiKey?: string }).validatedApiKey });
-  });
-  await new Promise<void>((resolve) => {
-    server = app.listen(0, () => resolve());
-  });
-  const addr = server.address();
-  base = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+  const app = new Elysia()
+    .use(oauthRoutes)
+    .use(apiKeyAuth)
+    .get("/mcp", ({ principal }) => ({ key: principal.apiKey, readOnly: principal.readOnly }));
+  app.listen(0);
+  server = app.server!;
+  base = `http://127.0.0.1:${server.port}`;
 });
 
-afterAll(() => {
-  server?.close();
+afterAll(async () => {
+  await server?.stop(true);
   globalThis.fetch = realFetch;
 });
 
@@ -119,6 +115,9 @@ describe("dynamic client registration", () => {
     ["http://insecure.example/cb"],
     ["not a url"],
     ["javascript:alert(1)"],
+    ["ms-msdt:/id"],
+    ["search-ms:query=x"],
+    ["smb://evil/x"],
     ["data:text/html,hi"],
     ["https://user:pass@example.com/cb"],
     ["https://example.com/cb#frag"],
@@ -166,7 +165,7 @@ describe("authorization flow", () => {
   test("POST without the CSRF cookie is refused", async () => {
     const { challenge } = pkce();
     const { csrf } = await openConsent(clientId, redirectUri, challenge);
-    const res = await submitConsent({ client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, api_key: VICTIM_KEY, csrf_token: csrf });
+    const res = await submitConsent({ client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, api_key: VICTIM_KEY, access: "full", csrf_token: csrf });
     expect(res.status).toBe(400);
   });
 
@@ -174,7 +173,7 @@ describe("authorization flow", () => {
     const { challenge } = pkce();
     const { cookie } = await openConsent(clientId, redirectUri, challenge);
     const res = await submitConsent(
-      { client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, api_key: VICTIM_KEY, csrf_token: "forged" },
+      { client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, api_key: VICTIM_KEY, access: "full", csrf_token: "forged" },
       { Cookie: cookie },
     );
     expect(res.status).toBe(400);
@@ -185,7 +184,7 @@ describe("authorization flow", () => {
     const { challenge } = pkce();
     const { cookie, csrf } = await openConsent(clientId, redirectUri, challenge);
     const res = await submitConsent(
-      { client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, api_key: VICTIM_KEY, csrf_token: csrf },
+      { client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, api_key: VICTIM_KEY, access: "full", csrf_token: csrf },
       { Cookie: cookie },
     );
     expect(res.status).toBe(200);
@@ -196,7 +195,7 @@ describe("authorization flow", () => {
     const { verifier, challenge } = pkce();
     const { cookie, csrf } = await openConsent(clientId, redirectUri, challenge);
     const authorized = await submitConsent(
-      { client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, api_key: VICTIM_KEY, state: "xyz", csrf_token: csrf },
+      { client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, api_key: VICTIM_KEY, access: "full", state: "xyz", csrf_token: csrf },
       { Cookie: cookie, "X-Forwarded-Host": "evil.example" },
     );
     expect(authorized.status).toBe(302);
@@ -239,11 +238,11 @@ describe("authorization flow", () => {
     expect((await res.json()).key).toBe(VICTIM_KEY);
   });
 
-  async function authorize(apiKey: string) {
+  async function authorize(apiKey: string, access = "full") {
     const { verifier, challenge } = pkce();
     const { cookie, csrf } = await openConsent(clientId, redirectUri, challenge);
     const res = await submitConsent(
-      { client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, api_key: apiKey, csrf_token: csrf },
+      { client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, api_key: apiKey, access, csrf_token: csrf },
       { Cookie: cookie },
     );
     const location = res.headers.get("location");
@@ -288,6 +287,106 @@ describe("authorization flow", () => {
     expect((await res.json()).error).toBe("invalid_grant");
   });
 
+  function refresh(refresh_token: string, client = clientId) {
+    return fetch(`${base}/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token, client_id: client }),
+    });
+  }
+  const mcpStatus = async (token: string) => (await fetch(`${base}/mcp`, { headers: { Authorization: `Bearer ${token}` } })).status;
+
+  test("the token response is short-lived and not cacheable", async () => {
+    const { code, verifier } = await authorize(VICTIM_KEY);
+    const res = await exchange(code, verifier);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toMatchObject({ expires_in: 3600, scope: "mcp" });
+  });
+
+  test("an access token stops working after an hour", async () => {
+    const { code, verifier } = await authorize(VICTIM_KEY);
+    const { access_token } = await (await exchange(code, verifier)).json();
+    setSystemTime(new Date(Date.now() + 61 * 60 * 1000));
+    try {
+      expect(await mcpStatus(access_token)).toBe(401);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("a token sealed for another resource, or before audiences existed, is refused", async () => {
+    const claims = { c: "x", k: VICTIM_KEY, s: "mcp", f: "fam", exp: Date.now() + 60_000 };
+    expect(await mcpStatus(`mcp_at_${seal("token", { ...claims, aud: "https://other.example/mcp" })}`)).toBe(401);
+    expect(await mcpStatus(`mcp_at_${seal("token", { c: "x", k: VICTIM_KEY })}`)).toBe(401);
+    expect(await mcpStatus(`mcp_at_${seal("token", { ...claims, aud: `${PUBLIC_BASE_URL}/mcp` })}`)).toBe(200);
+  });
+
+  test("a refresh token is not an access token", async () => {
+    const { code, verifier } = await authorize(VICTIM_KEY);
+    expect(await mcpStatus((await (await exchange(code, verifier)).json()).refresh_token)).toBe(401);
+  });
+
+  test("replaying a used refresh token takes down the whole family", async () => {
+    const { code, verifier } = await authorize(VICTIM_KEY);
+    const first = await (await exchange(code, verifier)).json();
+    const second = await (await refresh(first.refresh_token)).json();
+    expect(await mcpStatus(second.access_token)).toBe(200);
+    setSystemTime(new Date(Date.now() + 31_000));
+    try {
+      expect((await refresh(first.refresh_token)).status).toBe(400);
+      expect(await mcpStatus(second.access_token)).toBe(401);
+      expect((await refresh(second.refresh_token)).status).toBe(400);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("parallel refreshes with the same token get the same pair", async () => {
+    const { code, verifier } = await authorize(VICTIM_KEY);
+    const { refresh_token } = await (await exchange(code, verifier)).json();
+    const pairs = await Promise.all([1, 2, 3].map(async () => (await refresh(refresh_token)).json()));
+    expect(new Set(pairs.map((p) => p.access_token)).size).toBe(1);
+    expect(await mcpStatus(pairs[0].access_token)).toBe(200);
+  });
+
+  test.each(["=", "==", "!", " ", "\n"])("a code or token with %j appended is not the same credential again", async (junk) => {
+    const { code, verifier } = await authorize(VICTIM_KEY);
+    const tokens = await (await exchange(code, verifier)).json();
+    expect((await exchange(code + junk, verifier)).status).toBe(400);
+    expect((await refresh(tokens.refresh_token + junk)).status).toBe(400);
+  });
+
+  test("a refresh is refused to another client and when the API key was revoked", async () => {
+    const other = (await (await register([redirectUri])).json()).client_id;
+    const { code, verifier } = await authorize(VICTIM_KEY);
+    const { refresh_token } = await (await exchange(code, verifier)).json();
+    expect((await refresh(refresh_token, other)).status).toBe(400);
+    apiStatus = 401;
+    expect((await refresh(refresh_token)).status).toBe(400);
+  });
+
+  test("the resource must be this server, at /authorize and at /token", async () => {
+    const qs = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, code_challenge: pkce().challenge, code_challenge_method: "S256", response_type: "code", resource: "https://other.example/mcp" });
+    expect((await fetch(`${base}/authorize?${qs}`)).status).toBe(400);
+    const res = await fetch(`${base}/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "authorization_code", resource: "https://other.example/mcp" }),
+    });
+    expect((await res.json()).error).toBe("invalid_target");
+  });
+
+  test("access is read-only unless full was chosen on the page", async () => {
+    for (const [access, scope] of [["read", "mcp:read"], ["", "mcp:read"], ["full", "mcp"]]) {
+      const { code, verifier } = await authorize(VICTIM_KEY, access);
+      expect((await (await exchange(code, verifier)).json()).scope).toBe(scope);
+    }
+  });
+
+  test("a token of another service is refused, not forwarded", async () => {
+    expect(await mcpStatus("ghp_someoneelsestoken123")).toBe(401);
+  });
+
   test("a forged client_id is unknown", async () => {
     const res = await fetch(`${base}/authorize?${new URLSearchParams({
       client_id: `${clientId.slice(0, -4)}AAAA`,
@@ -325,26 +424,27 @@ describe("authorization flow", () => {
 
 describe("client IP", () => {
   function req(headers: Record<string, string>) {
-    const lower = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
-    return {
-      get: (name: string) => lower[name.toLowerCase()],
-      socket: { remoteAddress: "10.0.0.9" },
-    } as unknown as Request;
+    return new Request("http://localhost/authorize", { headers });
   }
+  const direct = { requestIP: () => ({ address: "10.0.0.9" }) };
 
   afterEach(() => {
     delete process.env.MCP_TRUST_PROXY;
   });
 
   test("without MCP_TRUST_PROXY, X-Forwarded-For is ignored", () => {
-    expect(security.getClientIp(req({ "X-Forwarded-For": "1.2.3.4" }))).toBe("10.0.0.9");
+    expect(security.getClientIp(req({ "X-Forwarded-For": "1.2.3.4" }), direct)).toBe("10.0.0.9");
   });
 
   test("behind the Container Apps ingress, only the hop the proxy appended counts", () => {
     process.env.MCP_TRUST_PROXY = "1";
-    expect(security.getClientIp(req({ "X-Forwarded-For": "6.6.6.6, 1.2.3.4" }))).toBe("1.2.3.4");
-    expect(security.getClientIp(req({}))).toBe("10.0.0.9");
+    expect(security.getClientIp(req({ "X-Forwarded-For": "6.6.6.6, 1.2.3.4" }), direct)).toBe("1.2.3.4");
+    expect(security.getClientIp(req({}), direct)).toBe("10.0.0.9");
   });
+});
+
+test("the client name on the consent page has no hidden characters or line breaks", () => {
+  expect(security.sanitizeClientName("Claude\u202e\u200b\n  Oficial")).toBe("Claude Oficial");
 });
 
 describe("rate limit store", () => {

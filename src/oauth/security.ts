@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { stripInvisible } from "../redact.js";
 import { setInterval } from "node:timers";
-import type { Request } from "express";
 
 // ---------------------------------------------------------------------------
 // Client IP
@@ -10,13 +10,15 @@ import type { Request } from "express";
 // e só com MCP_TRUST_PROXY=1 (sem proxy na frente, o header inteiro é do cliente).
 // ---------------------------------------------------------------------------
 
-export function getClientIp(req: Request): string {
+type IpSource = { requestIP(request: Request): { address: string } | null };
+
+export function getClientIp(req: Request, server: IpSource | null): string {
   if (process.env.MCP_TRUST_PROXY === "1") {
-    const hops = req.get("x-forwarded-for")?.split(",").map((hop) => hop.trim()).filter(Boolean);
+    const hops = req.headers.get("x-forwarded-for")?.split(",").map((hop) => hop.trim()).filter(Boolean);
     const last = hops?.at(-1);
     if (last) return last;
   }
-  return req.socket?.remoteAddress ?? "unknown";
+  return server?.requestIP(req)?.address ?? "unknown";
 }
 
 // ---------------------------------------------------------------------------
@@ -85,7 +87,7 @@ export function csrfCookie(token: string, secure: boolean): string {
 }
 
 export function readCookie(req: Request, name: string): string | undefined {
-  const raw = req.headers.cookie;
+  const raw = req.headers.get("cookie");
   if (!raw) return undefined;
   for (const part of raw.split(";")) {
     const eq = part.indexOf("=");
@@ -111,6 +113,8 @@ export function verifyCsrf(req: Request, submitted: string | undefined): boolean
 // ---------------------------------------------------------------------------
 
 export function verifyPkce(verifier: string, challenge: string): boolean {
+  // RFC 7636 §4.1: 43 a 128 caracteres; menos que isso dá para adivinhar.
+  if (!/^[\w.~-]{43,128}$/.test(verifier)) return false;
   const computed = createHash("sha256").update(verifier).digest("base64url");
   return safeEqual(computed, challenge);
 }
@@ -126,14 +130,19 @@ export const MAX_REDIRECT_URIS_TOTAL_LENGTH = 2048;
 const MAX_CLIENT_NAME_LENGTH = 100;
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const FORBIDDEN_SCHEMES = new Set([
-  "javascript:", "data:", "file:", "vbscript:", "blob:", "about:", "ftp:", "ws:", "wss:",
+/** Apps que registram um esquema curto. Os outros usam o formato da RFC 8252 (com.empresa.app:). */
+const APP_SCHEMES = new Set([
+  "cursor:", "vscode:", "vscode-insiders:", "windsurf:", "claude:", "zed:", "kiro:", "goose:", "raycast:", "warp:", "jetbrains:", "chatgpt:",
 ]);
+
+function isAppScheme(protocol: string): boolean {
+  return APP_SCHEMES.has(protocol) || /^[a-z][a-z0-9-]*\.[a-z0-9.-]+:$/.test(protocol);
+}
 
 /**
  * https anywhere; http only on loopback (native apps, RFC 8252 §7.3);
- * private-use schemes for native apps (cursor://, vscode://) except the ones a
- * browser would execute or read locally. Returns the error, or null when valid.
+ * private-use schemes only for known apps and reverse-domain names (RFC 8252 §7.1):
+ * Windows runs some of the others (ms-msdt:, search-ms:). Returns the error, or null when valid.
  */
 export function redirectUriError(raw: unknown): string | null {
   if (typeof raw !== "string" || !raw || raw.length > MAX_REDIRECT_URI_LENGTH) {
@@ -154,13 +163,13 @@ export function redirectUriError(raw: unknown): string | null {
   if (url.protocol === "http:") {
     return LOOPBACK_HOSTS.has(url.hostname) ? null : "http redirect_uri is only allowed for loopback";
   }
-  if (FORBIDDEN_SCHEMES.has(url.protocol)) return `redirect_uri scheme not allowed: ${url.protocol}`;
+  if (!isAppScheme(url.protocol)) return `redirect_uri scheme not allowed: ${url.protocol}`;
   return null;
 }
 
 export function sanitizeClientName(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
-  const name = raw.trim().slice(0, MAX_CLIENT_NAME_LENGTH);
+  const name = stripInvisible(raw).replace(/\s+/g, " ").trim().slice(0, MAX_CLIENT_NAME_LENGTH);
   return name || undefined;
 }
 

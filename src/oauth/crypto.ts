@@ -8,10 +8,9 @@ const TAG_LEN = 16;
  * 32 bytes de MCP_TOKEN_KEY (64 hex). Sem a variável, uma chave aleatória por processo:
  * serve para desenvolvimento, mas todo token emitido morre quando o processo reinicia.
  */
-export function loadTokenKey(): Buffer {
+function loadTokenKey(): Buffer {
   const fromEnv = process.env.MCP_TOKEN_KEY?.trim();
   if (!fromEnv) {
-    console.error("MCP_TOKEN_KEY não definida: usando uma chave temporária; os tokens OAuth não sobrevivem a um restart.");
     return randomBytes(32);
   }
   const key = Buffer.from(fromEnv, "hex");
@@ -19,11 +18,13 @@ export function loadTokenKey(): Buffer {
   return key;
 }
 
+const key = loadTokenKey();
+
 /**
  * AES-256-GCM de um JSON, em base64url: IV(12) + TAG(16) + CIPHERTEXT. `purpose` entra como AAD,
  * então um valor selado como code não abre como token (nem o contrário).
  */
-export function seal(purpose: string, payload: unknown, key: Buffer): string {
+export function seal(purpose: string, payload: unknown): string {
   const iv = randomBytes(IV_LEN);
   const cipher = createCipheriv(ALGORITHM, key, iv);
   cipher.setAAD(Buffer.from(purpose));
@@ -32,9 +33,11 @@ export function seal(purpose: string, payload: unknown, key: Buffer): string {
 }
 
 /** Abre um valor de `seal`; undefined se foi adulterado, é de outro propósito ou de outra chave. */
-export function open<T>(purpose: string, sealed: string, key: Buffer): T | undefined {
+export function open<T>(purpose: string, sealed: string): T | undefined {
   try {
     const data = Buffer.from(sealed, "base64url");
+    // Decodificar base64url ignora lixo ("=", "!", espaço): sem isto, um token usado "mudaria" de hash.
+    if (data.toString("base64url") !== sealed) return undefined;
     if (data.length <= IV_LEN + TAG_LEN) return undefined;
     const decipher = createDecipheriv(ALGORITHM, key, data.subarray(0, IV_LEN));
     decipher.setAAD(Buffer.from(purpose));

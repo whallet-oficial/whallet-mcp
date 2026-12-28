@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { makeWhalletRequest } from "../http/api.js";
-import { apiKeyParam, buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
+import { buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
 
 const subItem = z
   .object({
@@ -27,7 +27,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
     "createSubscription",
     "Cria um checkout de assinatura (bill_...) com produtos que têm cycle. A assinatura (subs_...) só nasce quando um cliente paga esse checkout, uma por cliente pagante. Para ver o checkout use getSubscriptionCheckout; para achar as assinaturas geradas, listSubscriptions com checkoutId.",
     {
-      apiKey: apiKeyParam(),
       items: z.array(subItem).min(1),
       methods: z
         .array(z.enum(["PIX"]))
@@ -65,7 +64,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
 
         const res = await makeWhalletRequest<any>({
           path: "/subscriptions/create",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify(body),
@@ -91,7 +89,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
     "listSubscriptions",
     "Lista assinaturas (subs_...): as que nasceram de um checkout de assinatura pago. Para listar os checkouts de assinatura (bill_...), use listSubscriptionCheckouts.",
     {
-      apiKey: apiKeyParam(),
       after: z.string().optional(),
       before: z.string().optional(),
       limit: z.number().min(1).max(100).optional(),
@@ -113,7 +110,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
             startDate: p.startDate,
             endDate: p.endDate,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -136,7 +132,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
     "getSubscription",
     "Busca uma assinatura (subs_...) por id, pelo externalId do checkout que a originou ou por customerId.",
     {
-      apiKey: apiKeyParam(),
       id: z.string().optional().describe("ID da assinatura (subs_...)."),
       externalId: z.string().optional().describe("externalId do checkout de assinatura que a originou."),
       customerId: z.string().optional(),
@@ -150,7 +145,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
             externalId: p.externalId,
             customerId: p.customerId,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -165,7 +159,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
     "getSubscriptionCheckout",
     "Busca um checkout de assinatura (bill_..., o que createSubscription devolve) por id, externalId, customerId ou method.",
     {
-      apiKey: apiKeyParam(),
       id: z.string().optional().describe("ID do checkout de assinatura (bill_...)."),
       externalId: z.string().optional(),
       customerId: z.string().optional(),
@@ -181,7 +174,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
             customerId: p.customerId,
             method: p.method,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -196,7 +188,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
     "listSubscriptionCheckouts",
     "Lista checkouts de assinatura (bill_...). Para as assinaturas geradas por eles (subs_...), use listSubscriptions.",
     {
-      apiKey: apiKeyParam(),
       after: z.string().optional(),
       before: z.string().optional(),
       limit: z.number().min(1).max(100).optional(),
@@ -226,7 +217,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
             startDate: p.startDate,
             endDate: p.endDate,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -245,7 +235,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
     "deleteSubscriptionCheckout",
     "Exclui um checkout de assinatura (bill_...): o link deixa de aceitar novas assinaturas. As assinaturas já geradas por ele continuam ativas; para encerrar uma, use cancelSubscription.",
     {
-      apiKey: apiKeyParam(),
       id: z.string().describe("ID do checkout de assinatura (bill_...)."),
     },
     async (params, extra) => {
@@ -253,7 +242,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/subscriptions/checkouts/delete${buildQuery({ id: p.id })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: "{}",
@@ -269,7 +257,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
     "cancelSubscription",
     "Cancela imediatamente uma assinatura ativa. Irreversível; não há opção de pró-rata.",
     {
-      apiKey: apiKeyParam(),
       id: z.string().describe("ID da assinatura (subs_...)."),
     },
     async (params, extra) => {
@@ -277,7 +264,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: "/subscriptions/cancel",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify({ id: p.id }),
@@ -296,7 +282,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
     "changeSubscriptionPlan",
     "Agenda alteração dos produtos de uma assinatura para o próximo ciclo. Informe productId+quantity OU items (múltiplos produtos exige feature SUBSCRIPTION_MULTI_PRODUCT).",
     {
-      apiKey: apiKeyParam(),
       id: z.string().describe("ID da assinatura (subs_...)."),
       productId: z.string().optional().describe("ID do novo produto (com ciclo)."),
       quantity: z.number().int().min(1).optional(),
@@ -318,7 +303,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
         }
         const res = await makeWhalletRequest<any>({
           path: "/subscriptions/change-plan",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify(body),
@@ -334,7 +318,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
     "recordSubscriptionUsage",
     "Registra uso (cobrança pay-as-you-go) numa assinatura ativa. O produto NÃO deve ter ciclo de cobrança.",
     {
-      apiKey: apiKeyParam(),
       id: z.string().describe("ID da assinatura (subs_...)."),
       productId: z.string().describe("ID do produto de uso (sem ciclo)."),
       units: z.number().int().min(1).describe("Unidades a registrar."),
@@ -345,7 +328,6 @@ export function registerSubscriptionTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: "/subscriptions/record-usage",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify({ id: p.id, productId: p.productId, units: p.units, action: p.action }),
