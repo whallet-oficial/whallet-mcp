@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { isLoopback, UPLOAD_HOST_SUFFIX, WHALLET_API_BASE } from "../config.js";
+import { UserFacingError } from "../errors.js";
 import { makeWhalletRequest } from "../http/api.js";
-import { apiKeyParam, buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
+import { buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
 
 const disputeStatus = z.enum(["PENDING", "ACCEPTED", "REJECTED", "EXPIRED"]);
 const MAX_EVIDENCE_BYTES = 10 * 1024 * 1024;
@@ -11,12 +13,22 @@ const EXTENSIONS: Record<string, string[]> = {
   "application/pdf": [".pdf"],
 };
 
+const UPLOAD_TIMEOUT_MS = 120_000;
+
+/** O arquivo só sobe para o storage da Whallet; com a API na própria máquina, também para ela. */
+function uploadTarget(raw: unknown): string {
+  const url = URL.canParse(String(raw)) ? new URL(String(raw)) : undefined;
+  if (url && isLoopback(url.hostname) && isLoopback(new URL(WHALLET_API_BASE).hostname)) return url.href;
+  const trusted = url?.protocol === "https:" && !url.port && !url.username && !url.password && url.hostname.endsWith(UPLOAD_HOST_SUFFIX);
+  if (!url || !trusted) throw new UserFacingError("A API devolveu um endereço de upload inválido; nada foi enviado.");
+  return url.href;
+}
+
 export function registerDisputeTools(server: ToolRegistrar) {
   server.tool(
     "listDisputes",
     "Lista disputas (MED no Pix, chargeback no cartão) abertas sobre vendas da loja.",
     {
-      apiKey: apiKeyParam(),
       after: z.string().optional(),
       before: z.string().optional(),
       limit: z.number().int().min(1).max(100).optional(),
@@ -34,7 +46,6 @@ export function registerDisputeTools(server: ToolRegistrar) {
         const qs = query.toString();
         const res = await makeWhalletRequest<any>({
           path: `/disputes/list${qs ? `?${qs}` : ""}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -56,7 +67,6 @@ export function registerDisputeTools(server: ToolRegistrar) {
     "getDispute",
     "Busca uma disputa pelo id (dsp_...), com a venda contestada e se ainda aceita evidência.",
     {
-      apiKey: apiKeyParam(),
       id: z.string(),
     },
     async (params, extra) => {
@@ -64,7 +74,6 @@ export function registerDisputeTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/disputes/get${buildQuery({ id: p.id })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -79,7 +88,6 @@ export function registerDisputeTools(server: ToolRegistrar) {
     "listDisputeEvidence",
     "Lista as evidências enviadas para uma disputa e o status de cada uma.",
     {
-      apiKey: apiKeyParam(),
       disputeId: z.string(),
       after: z.string().optional(),
       before: z.string().optional(),
@@ -95,7 +103,6 @@ export function registerDisputeTools(server: ToolRegistrar) {
             before: p.before,
             limit: p.limit,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -113,7 +120,6 @@ export function registerDisputeTools(server: ToolRegistrar) {
     "submitDisputeEvidence",
     "Envia um arquivo de evidência (JPG, PNG ou PDF até 10 MB) para uma disputa que aceita evidência (canSubmitEvidence em getDispute). Reserva o envio, sobe o arquivo e confirma.",
     {
-      apiKey: apiKeyParam(),
       disputeId: z.string(),
       fileName: z.string().min(1).max(200).describe("Nome com extensão .jpg, .jpeg, .png ou .pdf, combinando com contentType."),
       contentType: z.enum(["image/jpeg", "image/png", "application/pdf"]),
@@ -124,16 +130,15 @@ export function registerDisputeTools(server: ToolRegistrar) {
       try {
         const extensions = EXTENSIONS[p.contentType] ?? [];
         if (!extensions.some((ext) => p.fileName.toLowerCase().endsWith(ext))) {
-          throw new Error(`fileName precisa terminar em ${extensions.join(" ou ")} para ${p.contentType}.`);
+          throw new UserFacingError(`fileName precisa terminar em ${extensions.join(" ou ")} para ${p.contentType}.`);
         }
         const bytes = Buffer.from(p.contentBase64, "base64");
         if (bytes.length === 0 || bytes.length > MAX_EVIDENCE_BYTES) {
-          throw new Error("O arquivo precisa ter entre 1 byte e 10 MB.");
+          throw new UserFacingError("O arquivo precisa ter entre 1 byte e 10 MB.");
         }
 
         const reserved = await makeWhalletRequest<any>({
           path: "/disputes/evidence",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify({
@@ -145,16 +150,17 @@ export function registerDisputeTools(server: ToolRegistrar) {
         });
         const evidence = reserved.data;
 
-        const upload = await fetch(evidence.uploadUrl, {
+        const upload = await fetch(uploadTarget(evidence.uploadUrl), {
           method: "PUT",
+          redirect: "error",
+          signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
           headers: { "Content-Type": p.contentType },
           body: bytes,
         });
-        if (!upload.ok) throw new Error(`Upload da evidência ${evidence.id} recusado: HTTP ${upload.status}`);
+        if (!upload.ok) throw new UserFacingError(`Upload da evidência ${evidence.id} recusado: HTTP ${upload.status}`);
 
         const confirmed = await makeWhalletRequest<any>({
           path: "/disputes/evidence/confirm",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify({ id: evidence.id }),

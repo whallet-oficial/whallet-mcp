@@ -3,7 +3,6 @@ import { collectTools } from "./helpers/harness.js";
 import { restoreFetch, stubFetch } from "./helpers/fetch-stub.js";
 import { registerSubscriptionTools } from "../../src/tools/subscriptions.js";
 
-const KEY = "whk_test_secret_123";
 afterEach(() => restoreFetch());
 
 describe("getSubscription", () => {
@@ -11,7 +10,7 @@ describe("getSubscription", () => {
     const tools = collectTools(registerSubscriptionTools);
     expect(tools.has("getSubscription")).toBe(true);
     const calls = stubFetch({ data: { id: "subs_1", status: "ACTIVE" } });
-    const out = await tools.get("getSubscription")!.handler({ apiKey: KEY, id: "subs_1" }, {});
+    const out = await tools.get("getSubscription")!.handler({ id: "subs_1" }, {});
     expect(calls[0].url).toBe("https://api.whallet.org/v1/subscriptions/get?id=subs_1");
     expect(calls[0].init.method).toBe("GET");
     expect(out.content[0].text).toContain("subs_1");
@@ -23,7 +22,7 @@ describe("cancelSubscription", () => {
     const tools = collectTools(registerSubscriptionTools);
     expect(tools.has("cancelSubscription")).toBe(true);
     const calls = stubFetch({ data: { id: "subs_1", status: "CANCELLED" } });
-    const out = await tools.get("cancelSubscription")!.handler({ apiKey: KEY, id: "subs_1" }, {});
+    const out = await tools.get("cancelSubscription")!.handler({ id: "subs_1" }, {});
     expect(calls[0].url).toBe("https://api.whallet.org/v1/subscriptions/cancel");
     expect(calls[0].init.method).toBe("POST");
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ id: "subs_1" });
@@ -38,7 +37,7 @@ describe("changeSubscriptionPlan", () => {
     expect(tools.has("changeSubscriptionPlan")).toBe(true);
     const calls = stubFetch({ data: { id: "subs_1", productId: "prod_pro" } });
     const out = await tools.get("changeSubscriptionPlan")!.handler(
-      { apiKey: KEY, id: "subs_1", productId: "prod_pro", quantity: 2 },
+      { id: "subs_1", productId: "prod_pro", quantity: 2 },
       {}
     );
     expect(out.content[0].text).toContain("prod_pro");
@@ -51,7 +50,7 @@ describe("changeSubscriptionPlan", () => {
     const tools = collectTools(registerSubscriptionTools);
     const calls = stubFetch({ data: { id: "subs_1" } });
     await tools.get("changeSubscriptionPlan")!.handler(
-      { apiKey: KEY, id: "subs_1", items: [{ productId: "prod_a", quantity: 1 }] },
+      { id: "subs_1", items: [{ productId: "prod_a", quantity: 1 }] },
       {}
     );
     expect(JSON.parse(String(calls[0].init.body))).toEqual({
@@ -67,7 +66,7 @@ describe("recordSubscriptionUsage", () => {
     expect(tools.has("recordSubscriptionUsage")).toBe(true);
     const calls = stubFetch({ data: { id: "usage_1" } });
     const out = await tools.get("recordSubscriptionUsage")!.handler(
-      { apiKey: KEY, id: "subs_1", productId: "prod_api", units: 50, action: "add" },
+      { id: "subs_1", productId: "prod_api", units: 50, action: "add" },
       {}
     );
     expect(calls[0].url).toBe("https://api.whallet.org/v1/subscriptions/record-usage");
@@ -85,7 +84,7 @@ describe("recordSubscriptionUsage", () => {
     const tools = collectTools(registerSubscriptionTools);
     const calls = stubFetch({ data: { id: "usage_2" } });
     await tools.get("recordSubscriptionUsage")!.handler(
-      { apiKey: KEY, id: "subs_1", productId: "prod_api", units: 5, action: "subtract" },
+      { id: "subs_1", productId: "prod_api", units: 5, action: "subtract" },
       {}
     );
     expect(JSON.parse(String(calls[0].init.body))).toMatchObject({ action: "subtract" });

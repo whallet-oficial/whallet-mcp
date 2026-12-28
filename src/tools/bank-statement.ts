@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { makeWhalletRequest } from "../http/api.js";
-import { apiKeyParam, buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
+import { buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
 
 const transactionStatus = z.enum([
   "PENDING",
@@ -25,7 +25,6 @@ export function registerBankStatementTools(server: ToolRegistrar) {
     "listBankStatement",
     "Extrato da loja: cada transação com os movimentos que ela fez no saldo (entrada, taxa, saque, reembolso, estorno), do mais novo para o mais antigo. Sem filtro de status, vêm todas menos PENDING.",
     {
-      apiKey: apiKeyParam(),
       after: z.string().optional(),
       before: z.string().optional(),
       limit: z.number().min(1).max(100).optional(),
@@ -51,7 +50,6 @@ export function registerBankStatementTools(server: ToolRegistrar) {
             startDate: p.startDate,
             endDate: p.endDate,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });

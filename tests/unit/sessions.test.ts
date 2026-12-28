@@ -2,22 +2,25 @@ import { describe, expect, test } from "bun:test";
 import { getSessionApiKey, setSessionApiKey } from "../../src/context.js";
 import { createSessionStore } from "../../src/http/sessions.js";
 
+const OWNER = "dono";
+
 function fakePart() {
   const part = { closed: 0, close: () => void part.closed++ };
   return part;
 }
 
-function setup(options: { idleTtlMs?: number; maxSessions?: number } = {}) {
+function setup(options: { idleTtlMs?: number; maxSessions?: number; maxPerOwner?: number } = {}) {
   let clock = 0;
   const store = createSessionStore<ReturnType<typeof fakePart>>({
     idleTtlMs: options.idleTtlMs ?? 1000,
     maxSessions: options.maxSessions ?? 10,
+    maxPerOwner: options.maxPerOwner,
     now: () => clock,
   });
-  const open = (id: string) => {
+  const open = (id: string, owner = OWNER) => {
     const transport = fakePart();
     const server = fakePart();
-    store.add(id, transport, [transport, server]);
+    store.add(id, transport, [transport, server], owner);
     setSessionApiKey(id, `key-${id}`);
     return { transport, server };
   };
@@ -30,13 +33,13 @@ describe("sessões do /mcp", () => {
     const idle = open("parada");
     open("ativa");
     tick(600);
-    store.get("ativa");
+    store.get("ativa", OWNER);
     tick(600);
 
     expect(await store.sweep()).toBe(1);
     expect(store.size).toBe(1);
-    expect(store.get("parada")).toBeUndefined();
-    expect(store.get("ativa")).toBeDefined();
+    expect(store.get("parada", OWNER)).toBeUndefined();
+    expect(store.get("ativa", OWNER)).toBeDefined();
     expect(idle.transport.closed).toBe(1);
     expect(idle.server.closed).toBe(1);
     expect(getSessionApiKey("parada")).toBeUndefined();
@@ -51,17 +54,54 @@ describe("sessões do /mcp", () => {
     tick(10);
     open("b");
     tick(10);
-    store.get("a"); // a foi usada por último; b é a mais parada
+    store.get("a", OWNER); // a foi usada por último; b é a mais parada
 
-    await store.makeRoom();
+    await store.makeRoom(OWNER);
     open("c");
 
     expect(store.size).toBe(2);
-    expect(store.get("b")).toBeUndefined();
-    expect(store.get("a")).toBeDefined();
-    expect(store.get("c")).toBeDefined();
+    expect(store.get("b", OWNER)).toBeUndefined();
+    expect(store.get("a", OWNER)).toBeDefined();
+    expect(store.get("c", OWNER)).toBeDefined();
     expect(a.transport.closed).toBe(0);
     expect(store.takeClosedCount()).toBe(1);
+  });
+
+  test("a sessão de outro dono é como se não existisse", () => {
+    const { store, open } = setup();
+    open("a");
+    expect(store.get("a", "intruso")).toBeUndefined();
+    expect(store.get("a", OWNER)).toBeDefined();
+  });
+
+  test("quem abre sessões demais só derruba as próprias", async () => {
+    const { store, open, tick } = setup({ maxPerOwner: 1 });
+    open("vizinha", "vizinho");
+    tick(10);
+    open("a");
+    await store.makeRoom(OWNER);
+    open("b");
+    expect(store.get("vizinha", "vizinho")).toBeDefined();
+    expect(store.get("a", OWNER)).toBeUndefined();
+  });
+
+  test("sessão não verificada nunca tira o lugar de uma verificada", async () => {
+    const { store, open } = setup({ maxSessions: 2 });
+    open("a");
+    open("b");
+    expect(await store.makeRoom("inventado", false)).toBe(false);
+    expect(store.size).toBe(2);
+  });
+
+  test("no teto, as não verificadas saem antes, mesmo mais recentes", async () => {
+    const { store, open, tick } = setup({ maxSessions: 2 });
+    open("a");
+    tick(10);
+    const guess = fakePart();
+    store.add("nova", guess, [guess], "inventado", false);
+    expect(await store.makeRoom(OWNER)).toBe(true);
+    expect(store.get("a", OWNER)).toBeDefined();
+    expect(guess.closed).toBe(1);
   });
 
   test("forget (onclose do transport) só tira do mapa, sem fechar de novo", () => {
@@ -77,7 +117,7 @@ describe("sessões do /mcp", () => {
     const { store, tick } = setup({ idleTtlMs: 1 });
     const broken = { close: () => Promise.reject(new Error("já fechado")) };
     const ok = fakePart();
-    store.add("quebrada", ok, [broken, ok]);
+    store.add("quebrada", ok, [broken, ok], OWNER);
     tick(5);
     expect(await store.sweep()).toBe(1);
     expect(ok.closed).toBe(1);

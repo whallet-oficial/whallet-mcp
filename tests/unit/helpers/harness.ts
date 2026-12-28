@@ -1,3 +1,7 @@
+import { setSessionApiKey } from "../../../src/context.js";
+
+const SESSION = "sess_harness";
+
 export type ToolHandler = (
   params: Record<string, unknown>,
   extra: { sessionId?: string; signal?: AbortSignal; authInfo?: unknown }
@@ -13,10 +17,11 @@ export type CollectedTool = {
 export function collectTools(
   register: (server: { tool: (...args: any[]) => void }) => void
 ): Map<string, CollectedTool> {
+  setSessionApiKey(SESSION, "whk_test_secret_123");
   const tools = new Map<string, CollectedTool>();
   const fakeServer = {
     tool(name: string, description: string, schema: Record<string, unknown>, handler: ToolHandler) {
-      tools.set(name, { description, schema, handler });
+      tools.set(name, { description, schema, handler: (params, extra) => handler(params, { sessionId: SESSION, ...extra }) });
     },
   };
   register(fakeServer);

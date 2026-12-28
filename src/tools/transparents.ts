@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { makeWhalletRequest } from "../http/api.js";
-import { apiKeyParam, buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
+import { buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
 
 const pixCustomer = z
   .object({
@@ -52,7 +52,6 @@ export function registerTransparentTools(server: ToolRegistrar) {
     "createTransparentPix",
     "Cria uma cobrança Pix (checkout transparente, sem página hospedada) e devolve o copia-e-cola (brCode).",
     {
-      apiKey: apiKeyParam(),
       amount: z.number().int().min(100).describe("Valor em centavos, mínimo 100."),
       externalId: z.string().min(1).max(128).optional(),
       expiresIn: z
@@ -88,7 +87,6 @@ export function registerTransparentTools(server: ToolRegistrar) {
 
         const res = await makeWhalletRequest<any>({
           path: "/transparents/create",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify({ method: "PIX", data: dataBody }),
@@ -114,7 +112,6 @@ export function registerTransparentTools(server: ToolRegistrar) {
     "createTransparentBoleto",
     "Cria um boleto (checkout transparente, sem página hospedada). Exige customer com nome, CPF/CNPJ e endereço.",
     {
-      apiKey: apiKeyParam(),
       amount: z.number().int().min(300).describe("Valor em centavos, mínimo 300 (R$ 3,00)."),
       customer: boletoCustomer,
       dueDate: z.string().optional().describe("Vencimento (YYYY-MM-DD). Padrão: 3 dias úteis."),
@@ -141,7 +138,6 @@ export function registerTransparentTools(server: ToolRegistrar) {
 
         const res = await makeWhalletRequest<any>({
           path: "/transparents/create",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify({ method: "BOLETO", data: dataBody }),
@@ -165,7 +161,6 @@ export function registerTransparentTools(server: ToolRegistrar) {
     "getTransparent",
     "Busca um PIX transparente ou boleto por id.",
     {
-      apiKey: apiKeyParam(),
       id: z.string(),
     },
     async (params, extra) => {
@@ -173,7 +168,6 @@ export function registerTransparentTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/transparents/get${buildQuery({ id: p.id })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -188,7 +182,6 @@ export function registerTransparentTools(server: ToolRegistrar) {
     "checkTransparentPix",
     "Status leve de um QR PIX transparente (apenas PIX; não funciona para boleto).",
     {
-      apiKey: apiKeyParam(),
       id: z.string(),
     },
     async (params, extra) => {
@@ -196,7 +189,6 @@ export function registerTransparentTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/transparents/check${buildQuery({ id: p.id })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -219,7 +211,6 @@ export function registerTransparentTools(server: ToolRegistrar) {
     "simulateTransparentPixPayment",
     "Simula o pagamento de uma cobrança Pix transparente. Só funciona com chave de Modo Teste (whk_test_).",
     {
-      apiKey: apiKeyParam(),
       id: z.string(),
     },
     async (params, extra) => {
@@ -227,7 +218,6 @@ export function registerTransparentTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/transparents/simulate-payment${buildQuery({ id: p.id })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: "{}",
@@ -243,7 +233,6 @@ export function registerTransparentTools(server: ToolRegistrar) {
     "listTransparent",
     "Lista QRs PIX e boletos transparentes (lista heterogênea).",
     {
-      apiKey: apiKeyParam(),
       after: z.string().optional(),
       before: z.string().optional(),
       limit: z.number().min(1).max(100).optional(),
@@ -269,7 +258,6 @@ export function registerTransparentTools(server: ToolRegistrar) {
             startDate: p.startDate,
             endDate: p.endDate,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -287,7 +275,6 @@ export function registerTransparentTools(server: ToolRegistrar) {
     "refundTransparent",
     "Reembolsa integralmente uma cobrança Pix transparente paga, devolvendo o dinheiro ao cliente. Boleto não pode ser reembolsado; checkouts e links têm a própria ferramenta.",
     {
-      apiKey: apiKeyParam(),
       id: z.string().describe("ID da cobrança transparente (pix_char_ ou char_). O bill_ de checkouts e links é recusado."),
       reason: z.string().max(500).optional().describe("Motivo do reembolso."),
     },
@@ -298,7 +285,6 @@ export function registerTransparentTools(server: ToolRegistrar) {
         if (p.reason) body.reason = p.reason;
         const res = await makeWhalletRequest<any>({
           path: "/transparents/refund",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify(body),

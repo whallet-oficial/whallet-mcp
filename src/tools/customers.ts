@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { makeWhalletRequest } from "../http/api.js";
-import { apiKeyParam, buildQuery, metadataStrings, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
+import { buildQuery, metadataStrings, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
 
 const address = z
   .object({
@@ -19,7 +19,6 @@ export function registerCustomerTools(server: ToolRegistrar) {
     "createCustomer",
     "Cria um cliente. Apenas email é obrigatório.",
     {
-      apiKey: apiKeyParam(),
       email: z.string().email(),
       name: z.string().optional(),
       cellphone: z.string().optional(),
@@ -29,7 +28,7 @@ export function registerCustomerTools(server: ToolRegistrar) {
       metadata: metadataStrings.optional(),
     },
     async (params, extra) => {
-      const { apiKey, email, name, cellphone, taxId, zipCode, address, metadata } = params as any;
+      const { email, name, cellphone, taxId, zipCode, address, metadata } = params as any;
       try {
         const body: Record<string, unknown> = { email };
         if (name) body.name = name;
@@ -41,7 +40,6 @@ export function registerCustomerTools(server: ToolRegistrar) {
 
         const res = await makeWhalletRequest<any>({
           path: "/customers/create",
-          apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify(body),
@@ -65,7 +63,6 @@ export function registerCustomerTools(server: ToolRegistrar) {
     "listCustomers",
     "Lista clientes com paginação.",
     {
-      apiKey: apiKeyParam(),
       after: z.string().optional(),
       before: z.string().optional(),
       limit: z.number().min(1).max(100).optional(),
@@ -93,7 +90,6 @@ export function registerCustomerTools(server: ToolRegistrar) {
             startDate: p.startDate,
             endDate: p.endDate,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -118,7 +114,6 @@ export function registerCustomerTools(server: ToolRegistrar) {
     "getCustomer",
     "Busca um cliente por id, email ou taxId.",
     {
-      apiKey: apiKeyParam(),
       id: z.string().optional(),
       email: z.string().optional(),
       taxId: z.string().optional(),
@@ -128,7 +123,6 @@ export function registerCustomerTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/customers/get${buildQuery({ id: p.id, email: p.email, taxId: p.taxId })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -151,7 +145,6 @@ export function registerCustomerTools(server: ToolRegistrar) {
     "deleteCustomer",
     "Remove um cliente por id (irreversível).",
     {
-      apiKey: apiKeyParam(),
       id: z.string(),
     },
     async (params, extra) => {
@@ -159,7 +152,6 @@ export function registerCustomerTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/customers/delete${buildQuery({ id: p.id })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: "{}",
