@@ -24,6 +24,7 @@ import { jsonRpcError } from "./http/json-rpc.js";
 import { createSessionStore } from "./http/sessions.js";
 import { preflight } from "./http/origin.js";
 import { oauthRoutes } from "./oauth/routes.js";
+import { scrubText } from "./redact.js";
 import { createServer } from "./server.js";
 import { audit, BUILD, safeArgs, sessionRef } from "./telemetry.js";
 import { catalogHash } from "./tools/catalog.js";
@@ -33,7 +34,8 @@ import { catalogHash } from "./tools/catalog.js";
  * unknown session ID gets 404, which makes the client start a new session; a 400
  * leaves it stuck until the user reconnects.
  */
-function unknownSession(): Response {
+function unknownSession(principal: Principal): Response {
+  audit("session.unknown", { principal: principalId(principal) });
   return jsonRpcError(404, -32001, "Session not found");
 }
 
@@ -47,6 +49,8 @@ const SESSION_IDLE_TTL_MS = Number(process.env.MCP_SESSION_IDLE_TTL_MS ?? 30 * 6
 const MAX_SESSIONS = Number(process.env.MCP_MAX_SESSIONS ?? 200);
 /** Uma chave só não pode expulsar as sessões das outras */
 const MAX_SESSIONS_PER_KEY = Number(process.env.MCP_MAX_SESSIONS_PER_KEY ?? 20);
+/** Abertas com a API fora do ar, antes de conferir a chave */
+const MAX_UNVERIFIED_SESSIONS = 20;
 const SWEEP_INTERVAL_MS = 60 * 1000;
 /** Máximo do Bun. O keep-alive do SSE sai a cada 15 s; o padrão de 10 s do Bun cortaria o stream antes. */
 const IDLE_TIMEOUT_SECONDS = 255;
@@ -54,17 +58,25 @@ const IDLE_TIMEOUT_SECONDS = 255;
 type Transport = WebStandardStreamableHTTPServerTransport;
 type SessionStore = ReturnType<typeof createSessionStore<Transport>>;
 
-async function openSession(sessions: SessionStore, principal: Principal): Promise<Transport> {
+/** Confere em segundo plano a chave que entrou com a API fora do ar. */
+async function verifyLater(sessions: SessionStore, sessionId: string, apiKey: string): Promise<void> {
+  const keyCheck = await checkApiKey(apiKey);
+  if (keyCheck === "valid") sessions.markVerified(sessionId);
+  if (keyCheck === "invalid") await sessions.close(sessionId);
+}
+
+async function openSession(sessions: SessionStore, principal: Principal, verified: boolean): Promise<Transport | undefined> {
   const owner = principalId(principal);
-  await sessions.makeRoom(owner);
+  if (!(await sessions.makeRoom(owner, verified))) return undefined;
 
   const server = createServer({ readOnly: principal.readOnly });
   const transport: Transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: () => randomUUID(),
     onsessioninitialized: (sid) => {
-      sessions.add(sid, transport, [transport, server], owner);
+      sessions.add(sid, transport, [transport, server], owner, verified);
       setSessionApiKey(sid, principal.apiKey);
-      audit("session.open", { principal: owner, session: sessionRef(sid) });
+      audit("session.open", { principal: owner, session: sessionRef(sid), verified });
+      if (!verified) void verifyLater(sessions, sid, principal.apiKey);
     },
   });
   transport.onclose = () => {
@@ -100,7 +112,7 @@ function mcpRoutes(sessions: SessionStore) {
     if (!sessionId) return plainText(400, "Invalid or missing session ID");
 
     const transport = sessions.get(sessionId, principalId(principal));
-    if (!transport) return unknownSession();
+    if (!transport) return unknownSession(principal);
     return transport.handleRequest(request);
   };
 
@@ -115,32 +127,32 @@ function mcpRoutes(sessions: SessionStore) {
 
       if (sessionId) {
         const transport = sessions.get(sessionId, principalId(principal));
-        if (!transport) return unknownSession();
+        if (!transport) return unknownSession(principal);
         return releaseWhenSent(request, await transport.handleRequest(request, { parsedBody }));
       }
 
       if (!isInitializeRequest(parsedBody)) {
         return jsonRpcError(400, -32000, "Bad Request: No valid session ID provided");
       }
-      // Só chave confirmada abre sessão: senão, com a API fora do ar, chaves inventadas tomariam o lugar das reais.
-      const keyCheck = await checkApiKey(principal.apiKey);
+      const keyCheck = await checkApiKey(principal.apiKey, true);
       if (keyCheck === "invalid") {
         return auditDenied(unauthorized("Unauthorized: the API key was refused by Whallet.", "key_refused", true), request, server);
       }
-      if (keyCheck === "unavailable") {
-        return jsonRpcError(503, -32000, "Whallet API is unavailable, try again shortly", { "Retry-After": "10" });
-      }
-      const transport = await openSession(sessions, principal);
+      const transport = await openSession(sessions, principal, keyCheck === "valid" || principal.proven === true);
+      if (!transport) return jsonRpcError(503, -32000, "Too many sessions, try again shortly", { "Retry-After": "10" });
       return transport.handleRequest(request, { parsedBody });
     }, {
       // O parser roda antes da autenticação: sem credencial, o corpo nem é lido.
-      // Uma sessão aberta prova que a chave vale; antes disso o limite é o de um initialize.
+      // Uma sessão verificada prova que a chave vale; antes disso o limite é o de um initialize.
       parse: (context) => {
         const principal = authorizeRequest(context.request);
         if (principal instanceof Response) return null;
         const sessionId = context.request.headers.get("mcp-session-id");
-        const verified = sessionId !== null && sessions.get(sessionId, principalId(principal)) !== undefined;
-        return (verified ? parseVerified : parseUnverified)(context);
+        const owner = principalId(principal);
+        // Sessão desconhecida: o handler responde 404, que faz o cliente reconectar, seja qual for o tamanho do corpo.
+        if (sessionId !== null && !sessions.get(sessionId, owner)) return null;
+        const verified = sessionId !== null && sessions.isVerified(sessionId);
+        return (verified ? parseVerified : parseUnverified)(context, owner);
       },
     })
     .get("/mcp", handleSessionRequest)
@@ -152,6 +164,7 @@ export function createApp() {
     idleTtlMs: SESSION_IDLE_TTL_MS,
     maxSessions: MAX_SESSIONS,
     maxPerOwner: MAX_SESSIONS_PER_KEY,
+    maxUnverified: MAX_UNVERIFIED_SESSIONS,
   });
 
   const app = new Elysia({ serve: { idleTimeout: IDLE_TIMEOUT_SECONDS } })
@@ -167,7 +180,7 @@ export function createApp() {
         return jsonRpcError(400, -32700, "Parse error: invalid JSON");
       }
       if (code === "NOT_FOUND") return plainText(404, "Not Found");
-      audit("http.internal_error", { error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : String(code) });
+      audit("http.internal_error", { error: error instanceof Error ? scrubText(`${error.name}: ${error.message}`).slice(0, 300) : String(code) });
       return jsonRpcError(500, -32603, "Internal error");
     })
     .get("/health", () => {

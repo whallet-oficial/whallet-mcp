@@ -97,7 +97,7 @@ export async function makeWhalletRequest<T = unknown>(options: MakeWhalletReques
 
 /**
  * Pergunta à API se a chave vale. `quick` faz uma tentativa curta, para não segurar a abertura da
- * sessão enquanto a API sobe; o padrão espera o cold start.
+ * sessão enquanto a API sobe (o Core escala a zero); o padrão insiste por alguns segundos.
  */
 export async function checkApiKey(apiKey: string, quick = false): Promise<"valid" | "invalid" | "unavailable"> {
   try {

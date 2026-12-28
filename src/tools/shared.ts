@@ -1,6 +1,7 @@
 import type { ZodRawShapeCompat } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import { z } from "zod";
 import { UserFacingError } from "../errors.js";
+import { scrubText } from "../redact.js";
 import { audit } from "../telemetry.js";
 
 /** O que os registerXxxTools usam do McpServer: registrar com nome, descrição, schema e handler. */
@@ -139,7 +140,7 @@ export function buildQuery(
  */
 export function toolError(e: unknown): { content: Array<{ type: "text"; text: string }>; isError: true } {
   const known = e instanceof UserFacingError;
-  if (!known) audit("tool.internal_error", { error: e instanceof Error ? `${e.name}: ${e.message}`.slice(0, 300) : typeof e });
+  if (!known) audit("tool.internal_error", { error: e instanceof Error ? scrubText(`${e.name}: ${e.message}`).slice(0, 300) : typeof e });
   return {
     content: [
       {

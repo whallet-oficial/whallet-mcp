@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { redact, scrubText, stripInvisible } from "../../src/redact.js";
+import { maskIp, redact, scrubText, stripInvisible } from "../../src/redact.js";
 
 describe("redact", () => {
   test.each([
@@ -22,4 +22,8 @@ describe("redact", () => {
 
 test("stripInvisible removes what a person cannot see and keeps accents and line breaks", () => {
   expect(stripInvisible("a\u200b\ufeff\u200f\u2028\u00ad\u202e\u{e0041}\u{e0101}\u0007ção\n")).toBe("ação\n");
+});
+
+test.each([["203.0.113.77", "203.0.113.0/24"], ["::ffff:203.0.113.77", "203.0.113.0/24"], ["2001:db8:1:2::9", "2001:db8:1::/48"]])("maskIp %s", (ip, masked) => {
+  expect(maskIp(ip)).toBe(masked);
 });

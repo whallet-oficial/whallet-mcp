@@ -52,6 +52,13 @@ export function scrubText(text: string): string {
     .replace(/\+?\d{10,14}\b/g, "[número]");
 }
 
+/** Só a rede (/24 no IPv4, /48 no IPv6): basta para ver um ataque e não aponta uma pessoa. */
+export function maskIp(ip: string): string {
+  const v4 = /(\d+\.\d+\.\d+)\.\d+$/.exec(ip);
+  if (v4) return `${v4[1]}.0/24`;
+  return ip.includes(":") ? `${ip.split(":").slice(0, 3).join(":")}::/48` : ip;
+}
+
 function isInvisible(char: string): boolean {
   if (char === "\n" || char === "\t") return false;
   return /^[\p{Cc}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]$/u.test(char);

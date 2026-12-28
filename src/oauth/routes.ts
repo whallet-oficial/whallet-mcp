@@ -3,6 +3,7 @@ import { API_KEYS_URL, PUBLIC_BASE_URL, RESOURCE_URL } from "../config.js";
 import { principalId } from "../context.js";
 import { checkApiKey } from "../http/api.js";
 import { bodyParser } from "../http/body.js";
+import { maskIp } from "../redact.js";
 import { audit } from "../telemetry.js";
 import { looksLikeApiKey } from "../utils/api-key.js";
 import {
@@ -166,7 +167,7 @@ export const oauthRoutes = new Elysia({ name: "oauth" })
   // Authorization endpoint — POST (process API key submission)
   .post("/authorize", async ({ request, server, body }) => {
     const ip = getClientIp(request, server);
-    const denied = (reason: string) => audit("oauth.authorize", { outcome: "denied", reason, ip });
+    const denied = (reason: string) => audit("oauth.authorize", { outcome: "denied", reason, ip: maskIp(ip) });
 
     if (isRateLimited(ip)) {
       denied("rate_limited");
@@ -215,7 +216,7 @@ export const oauthRoutes = new Elysia({ name: "oauth" })
       redirect: redirectTarget(redirect_uri),
       scope: granted,
       principal: principalId({ apiKey: api_key, readOnly: granted !== "mcp" }),
-      ip,
+      ip: maskIp(ip),
     });
 
     const redirectUrl = new URL(redirect_uri);

@@ -3,6 +3,7 @@ import { isOn, PUBLIC_BASE_URL } from "../config.js";
 import type { Principal } from "../context.js";
 import { getClientIp } from "../oauth/security.js";
 import { ACCESS_TOKEN_PREFIX, resolveAccessToken } from "../oauth/store.js";
+import { maskIp } from "../redact.js";
 import { audit } from "../telemetry.js";
 import { looksLikeApiKey } from "../utils/api-key.js";
 import { jsonRpcError } from "./json-rpc.js";
@@ -53,7 +54,7 @@ export function authorizeRequest(request: Request): Principal | Response {
 }
 
 export function auditDenied(response: Response, request: Request, server: Parameters<typeof getClientIp>[1]): Response {
-  audit("auth.denied", { reason: reasons.get(response), ip: getClientIp(request, server) });
+  audit("auth.denied", { reason: reasons.get(response), ip: maskIp(getClientIp(request, server)) });
   return response;
 }
 

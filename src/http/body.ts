@@ -18,17 +18,18 @@ export class InvalidJsonError extends Error {}
 export class BodyTimeoutError extends Error {}
 export class ServerBusyError extends Error {}
 
-let largeBodies = 0;
+/** Um por dono: uma chave só não ocupa todas as vagas. */
+const largeBodyOwners = new Set<string>();
 const holds = new WeakMap<Request, () => void>();
 
-function holdLargeBody(request: Request): void {
+function holdLargeBody(request: Request, owner: string): void {
   if (holds.has(request)) return;
-  if (largeBodies >= MAX_LARGE_BODIES) throw new ServerBusyError();
-  largeBodies++;
+  if (largeBodyOwners.size >= MAX_LARGE_BODIES || largeBodyOwners.has(owner)) throw new ServerBusyError();
+  largeBodyOwners.add(owner);
   const release = () => {
     if (!holds.delete(request)) return;
     clearTimeout(timer);
-    largeBodies--;
+    largeBodyOwners.delete(owner);
   };
   const timer = setTimeout(release, LARGE_BODY_HOLD_MS).unref();
   holds.set(request, release);
@@ -63,11 +64,11 @@ export function releaseWhenSent(request: Request, response: Response): Response 
 }
 
 /** Conta os bytes enquanto lê: o Content-Length pode faltar (chunked) ou mentir. */
-async function readText(request: Request, maxBytes: number): Promise<string> {
+async function readText(request: Request, maxBytes: number, owner: string): Promise<string> {
   const declared = Number(request.headers.get("content-length") ?? 0);
   if (declared > maxBytes) throw new BodyTooLargeError();
   if (!request.body) return "";
-  if (declared > LARGE_BODY_BYTES) holdLargeBody(request);
+  if (declared > LARGE_BODY_BYTES) holdLargeBody(request, owner);
 
   const reader = request.body.getReader();
   let timedOut = false;
@@ -85,7 +86,7 @@ async function readText(request: Request, maxBytes: number): Promise<string> {
       if (done) break;
       size += value.byteLength;
       if (size > maxBytes) throw new BodyTooLargeError();
-      if (size > LARGE_BODY_BYTES) holdLargeBody(request);
+      if (size > LARGE_BODY_BYTES) holdLargeBody(request, owner);
       chunks.push(value);
     }
     return Buffer.concat(chunks).toString("utf8");
@@ -98,18 +99,18 @@ async function readText(request: Request, maxBytes: number): Promise<string> {
   }
 }
 
-type Parser = (context: { request: Request }) => Promise<unknown>;
+type Parser = (context: { request: Request }, owner?: string) => Promise<unknown>;
 
 /**
  * Parser do Elysia para JSON e formulário. Devolve null quando não há corpo ou o tipo é outro:
  * undefined faria o Elysia tentar o parser padrão dele, sem o limite de tamanho.
  */
 export function bodyParser(maxBytes: number): Parser {
-  return async ({ request }) => {
+  return async ({ request }, owner = "anonymous") => {
     const type = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
 
     if (type === "application/json") {
-      const text = await readText(request, maxBytes);
+      const text = await readText(request, maxBytes, owner);
       if (!text) return null;
       try {
         return JSON.parse(text);
@@ -120,7 +121,7 @@ export function bodyParser(maxBytes: number): Parser {
     }
 
     if (type === "application/x-www-form-urlencoded") {
-      return Object.fromEntries(new URLSearchParams(await readText(request, maxBytes)));
+      return Object.fromEntries(new URLSearchParams(await readText(request, maxBytes, owner)));
     }
 
     return null;

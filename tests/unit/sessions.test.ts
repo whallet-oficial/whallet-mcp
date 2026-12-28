@@ -85,6 +85,25 @@ describe("sessões do /mcp", () => {
     expect(store.get("a", OWNER)).toBeUndefined();
   });
 
+  test("sessão não verificada nunca tira o lugar de uma verificada", async () => {
+    const { store, open } = setup({ maxSessions: 2 });
+    open("a");
+    open("b");
+    expect(await store.makeRoom("inventado", false)).toBe(false);
+    expect(store.size).toBe(2);
+  });
+
+  test("no teto, as não verificadas saem antes, mesmo mais recentes", async () => {
+    const { store, open, tick } = setup({ maxSessions: 2 });
+    open("a");
+    tick(10);
+    const guess = fakePart();
+    store.add("nova", guess, [guess], "inventado", false);
+    expect(await store.makeRoom(OWNER)).toBe(true);
+    expect(store.get("a", OWNER)).toBeDefined();
+    expect(guess.closed).toBe(1);
+  });
+
   test("forget (onclose do transport) só tira do mapa, sem fechar de novo", () => {
     const { store, open } = setup();
     const s = open("x");

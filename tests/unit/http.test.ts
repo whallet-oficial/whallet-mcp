@@ -4,6 +4,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { WHALLET_API_BASE } from "../../src/config.js";
 import { createApp } from "../../src/http-server.js";
+import { issueTokens } from "../../src/oauth/store.js";
 import { onAudit, type AuditEvent } from "../../src/telemetry.js";
 import { MAX_BODY_BYTES, MAX_UNVERIFIED_BODY_BYTES } from "../../src/http/body.js";
 import { TOOL_KINDS } from "../../src/tools/index.js";
@@ -52,6 +53,13 @@ async function connect(headers: Record<string, string> = {}, client = new Client
   await client.connect(transport);
   return Object.assign(client, { sessionId: transport.sessionId! });
 }
+
+const INITIALIZE = {
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+};
 
 const textOf = (result: unknown) => (result as { content: Array<{ text: string }> }).content[0].text;
 
@@ -118,8 +126,30 @@ describe("security", () => {
     await expect(connect({ Authorization: `Bearer ${REFUSED_KEY}` })).rejects.toThrow();
   });
 
-  test("with the API down, no key opens a session", async () => {
-    await expect(connect({ Authorization: `Bearer ${DOWN_KEY}` })).rejects.toThrow("unavailable");
+  test("with the API down (cold start), OAuth tokens and raw keys still open a session, fast", async () => {
+    const { accessToken } = issueTokens("client", DOWN_KEY, "mcp");
+    for (const credential of [accessToken, DOWN_KEY]) {
+      const started = performance.now();
+      const client = await connect({ Authorization: `Bearer ${credential}` });
+      expect(performance.now() - started).toBeLessThan(1000);
+      await client.close();
+    }
+  });
+
+  test("a session opened with an unverified key keeps the small body limit; an OAuth one does not", async () => {
+    const big = { jsonrpc: "2.0", id: 9, method: "ping", params: { _meta: { pad: "x".repeat(MAX_UNVERIFIED_BODY_BYTES) } } };
+    const { accessToken } = issueTokens("client", DOWN_KEY, "mcp");
+    for (const [credential, status] of [[DOWN_KEY, 413], [accessToken, 200]] as const) {
+      const { headers } = await post({ Authorization: `Bearer ${credential}` }, INITIALIZE);
+      const res = await post({ Authorization: `Bearer ${credential}`, "mcp-session-id": headers.get("mcp-session-id")! }, big);
+      expect(res.status).toBe(status);
+      await res.body?.cancel();
+    }
+  });
+
+  test("a large body on an expired session gets the 404 that makes the client reconnect", async () => {
+    const res = await post({ Authorization: `Bearer ${KEY}`, "mcp-session-id": crypto.randomUUID() }, { pad: "x".repeat(200_000) });
+    expect(res.status).toBe(404);
   });
 
   test("before a session proves the key, the body limit is 64 KB", async () => {
@@ -127,7 +157,7 @@ describe("security", () => {
     expect(res.status).toBe(413);
   });
 
-  test("at most two large bodies are in memory at once, and the slots come back", async () => {
+  test("large bodies wait their turn, and the slot comes back", async () => {
     const client = await connect();
     const send = () => post({ Authorization: `Bearer ${KEY}`, "mcp-session-id": client.sessionId }, { jsonrpc: "2.0", id: 9, method: "ping", params: { _meta: { pad: "x".repeat(3 * 1024 * 1024) } } });
     const drain = async (res: Response) => (await res.text(), res.status);

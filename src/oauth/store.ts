@@ -173,7 +173,7 @@ function openToken(purpose: "token" | "refresh", token: string): SealedToken | u
 /** Quem está por trás do token, ou undefined se adulterado, vencido, de outro servidor ou revogado. */
 export function resolveAccessToken(token: string): Principal | undefined {
   const data = openToken("token", token);
-  return data && { apiKey: data.k, readOnly: data.s !== "mcp" };
+  return data && { apiKey: data.k, readOnly: data.s !== "mcp", proven: true };
 }
 
 function revokeFamily(family: string): void {

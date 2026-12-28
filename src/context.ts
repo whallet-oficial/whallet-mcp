@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 export interface Principal {
   apiKey: string;
   readOnly: boolean;
+  /** Veio num token deste servidor, que só sai depois de a API aceitar a chave. */
+  proven?: boolean;
 }
 
 /** Identifica o dono sem expor a chave: serve para log e para prender a sessão a quem a abriu. */

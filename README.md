@@ -97,7 +97,7 @@ O OAuth não guarda estado: client_id, authorization code e tokens são selados 
 - **Auditoria**: um JSON por evento no stderr (e no Axiom), com versão, commit e hash do catálogo. Os argumentos entram sem dados pessoais; das respostas ficam só o resultado e o tamanho.
 - **Catálogo**: `tests/unit/__snapshots__` guarda nomes, descrições e schemas. Mudou, o CI falha até alguém revisar e atualizar o snapshot.
 
-"Usado" e "revogado" ficam na memória do processo: depois de um restart, um token revogado volta a valer até vencer. Para cortar o acesso na hora, revogue a chave de API.
+"Usado" e "revogado" ficam na memória do processo. Quando ele para (deploy, ou a escala a zero depois de um tempo sem uso), um token revogado volta a valer até vencer: 1 hora o access token, 30 dias o refresh token. Para cortar o acesso de vez, revogue a chave de API.
 
 ## Desenvolvimento
 

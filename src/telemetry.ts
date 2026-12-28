@@ -18,8 +18,27 @@ export function onAudit(listener: (event: AuditEvent) => void): () => void {
   return () => listeners.delete(listener);
 }
 
+const WINDOW_MS = 60_000;
+const MAX_ANONYMOUS_PER_WINDOW = 120;
+/** Eventos que qualquer um provoca sem credencial. Sem teto, encheriam o log e a cota do Axiom. */
+const ANONYMOUS = new Set(["auth.denied", "oauth.register", "oauth.authorize", "oauth.token"]);
+const windows = new Map<string, { start: number; count: number }>();
+
+/** true: descarta. A janela seguinte registra quantos caíram. */
+function overLimit(event: string, fields: Record<string, unknown>): boolean {
+  if (!ANONYMOUS.has(event) || fields.outcome === "ok") return false;
+  const now = Date.now();
+  const window = windows.get(event);
+  if (window && now - window.start < WINDOW_MS) return ++window.count > MAX_ANONYMOUS_PER_WINDOW;
+  windows.set(event, { start: now, count: 1 });
+  const dropped = (window?.count ?? 0) - MAX_ANONYMOUS_PER_WINDOW;
+  if (dropped > 0) audit("audit.suppressed", { of: event, dropped });
+  return false;
+}
+
 /** Um evento de auditoria. Nunca passe chave, token ou valor de argumento sem safeArgs. */
 export function audit(event: string, fields: Record<string, unknown> = {}): void {
+  if (overLimit(event, fields)) return;
   const ts = new Date();
   // stderr: no stdio, o stdout é o canal do protocolo.
   console.error(JSON.stringify({ ts: ts.toISOString(), service: SERVER_NAME, version: SERVER_VERSION, build: BUILD, event, ...fields }));
