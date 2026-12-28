@@ -184,6 +184,21 @@ describe("security", () => {
     expect(events.map((e) => e.event)).toEqual(["session.unknown"]);
   });
 
+  test("calls on an unverified session are capped; on a verified one they are all logged", async () => {
+    const batch = Array.from({ length: 100 }, (_, id) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "nope", arguments: {} } }));
+    const requests = async (key: string) => {
+      const events: AuditEvent[] = [];
+      const auth = { Authorization: `Bearer ${key}` };
+      const { headers } = await post(auth, INITIALIZE);
+      const stop = onAudit((event) => events.push(event));
+      for (let i = 0; i < 3; i++) await (await post({ ...auth, "mcp-session-id": headers.get("mcp-session-id")! }, batch)).text();
+      stop();
+      return events.filter((e) => e.event === "tool.request").length;
+    };
+    expect(await requests(KEY)).toBe(300);
+    expect(await requests(DOWN_KEY)).toBeLessThanOrEqual(120);
+  });
+
   test("one key holds one large-body slot, whatever its access", async () => {
     const readOnly = { Authorization: `Bearer ${KEY}`, "X-MCP-Read-Only": "1" };
     const full = { Authorization: `Bearer ${KEY}` };

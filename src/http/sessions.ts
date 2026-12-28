@@ -1,4 +1,4 @@
-import { clearSessionApiKey } from "../context.js";
+import { clearSessionApiKey, setSessionVerified } from "../context.js";
 
 /**
  * Sessões do Streamable HTTP, em memória. Cada uma segura um transport e um McpServer com todas
@@ -100,6 +100,7 @@ export function createSessionStore<T extends ClosableSession>(options: SessionSt
 
     /** `parts`: o que fechar junto com a sessão (o transport e o McpServer dela) */
     add(sessionId: string, transport: T, parts: ClosableSession[], owner: string, verified = true): void {
+      setSessionVerified(sessionId, verified);
       entries.set(sessionId, { transport, parts, owner, verified, lastSeen: now() });
     },
 
@@ -117,7 +118,9 @@ export function createSessionStore<T extends ClosableSession>(options: SessionSt
 
     markVerified(sessionId: string): void {
       const entry = entries.get(sessionId);
-      if (entry) entry.verified = true;
+      if (!entry) return;
+      entry.verified = true;
+      setSessionVerified(sessionId, true);
     },
 
     /** Chamado no onclose do transport (DELETE do cliente ou conexão encerrada) */

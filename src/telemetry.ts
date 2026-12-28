@@ -25,8 +25,7 @@ const ANONYMOUS = new Set(["auth.denied", "oauth.register", "oauth.authorize", "
 const windows = new Map<string, { start: number; count: number }>();
 
 /** true: descarta. A janela seguinte registra quantos caíram. */
-function overLimit(event: string, fields: Record<string, unknown>): boolean {
-  if (!ANONYMOUS.has(event) || fields.outcome === "ok") return false;
+function overLimit(event: string): boolean {
   const now = Date.now();
   const window = windows.get(event);
   if (window && now - window.start < WINDOW_MS) return ++window.count > MAX_ANONYMOUS_PER_WINDOW;
@@ -36,9 +35,13 @@ function overLimit(event: string, fields: Record<string, unknown>): boolean {
   return false;
 }
 
-/** Um evento de auditoria. Nunca passe chave, token ou valor de argumento sem safeArgs. */
-export function audit(event: string, fields: Record<string, unknown> = {}): void {
-  if (overLimit(event, fields)) return;
+/**
+ * Um evento de auditoria. Nunca passe chave, token ou valor de argumento sem safeArgs.
+ * `unverified`: veio de uma chave ainda não conferida, então entra no teto.
+ */
+export function audit(event: string, fields: Record<string, unknown> = {}, unverified = false): void {
+  const anonymous = ANONYMOUS.has(event) && fields.outcome !== "ok";
+  if ((anonymous || unverified) && overLimit(event)) return;
   const ts = new Date();
   // stderr: no stdio, o stdout é o canal do protocolo.
   console.error(JSON.stringify({ ts: ts.toISOString(), service: SERVER_NAME, version: SERVER_VERSION, build: BUILD, event, ...fields }));

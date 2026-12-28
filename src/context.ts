@@ -31,6 +31,19 @@ export function getSessionApiKey(sessionId: string | undefined): string | undefi
   return sessionApiKeys.get(sessionId);
 }
 
+/** Sessões abertas com a API fora do ar, cuja chave ninguém conferiu ainda. */
+const unverifiedSessions = new Set<string>();
+
+export function setSessionVerified(sessionId: string, verified: boolean): void {
+  if (verified) unverifiedSessions.delete(sessionId);
+  else unverifiedSessions.add(sessionId);
+}
+
+export function isSessionUnverified(sessionId: string | undefined): boolean {
+  return sessionId !== undefined && unverifiedSessions.has(sessionId);
+}
+
 export function clearSessionApiKey(sessionId: string): void {
+  unverifiedSessions.delete(sessionId);
   sessionApiKeys.delete(sessionId);
 }
