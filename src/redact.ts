@@ -1,4 +1,4 @@
-const SECRET_FIELDS = new Set(["secret", "webhookSecret", "apiKey", "password", "token", "accessToken"]);
+const SECRET_FIELDS = new Set(["secret", "webhookSecret", "apiKey", "api_key", "password", "token", "accessToken", "access_token"]);
 const TAX_ID_FIELDS = new Set(["taxId", "tax_id", "cpf", "document"]);
 const PHONE_FIELDS = new Set(["cellphone", "phone", "phoneNumber", "mobile"]);
 const PIX_KEY_FIELDS = new Set(["key", "pixKey"]);

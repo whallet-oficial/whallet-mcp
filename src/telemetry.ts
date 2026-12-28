@@ -1,4 +1,5 @@
 import { SERVER_NAME, SERVER_VERSION } from "./config.js";
+import { scrubText } from "./redact.js";
 
 /** SHA do commit da imagem (ver Dockerfile); "dev" fora dela. */
 export const BUILD = process.env.MCP_BUILD_SHA || "dev";
@@ -38,7 +39,7 @@ export function safeArgs(args: unknown): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(args).slice(0, 50).map(([name, value]) => [
       name.slice(0, 64),
-      LOGGED_ARGS.has(name) ? JSON.stringify(value)?.slice(0, 200) : `<${Array.isArray(value) ? "array" : typeof value}>`,
+      LOGGED_ARGS.has(name) ? scrubText(JSON.stringify(value) ?? "").slice(0, 200) : `<${Array.isArray(value) ? "array" : typeof value}>`,
     ]),
   );
 }

@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { stripInvisible } from "../redact.js";
 import { setInterval } from "node:timers";
 
 // ---------------------------------------------------------------------------
@@ -168,7 +169,7 @@ export function redirectUriError(raw: unknown): string | null {
 
 export function sanitizeClientName(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
-  const name = raw.trim().slice(0, MAX_CLIENT_NAME_LENGTH);
+  const name = stripInvisible(raw).replace(/\s+/g, " ").trim().slice(0, MAX_CLIENT_NAME_LENGTH);
   return name || undefined;
 }
 

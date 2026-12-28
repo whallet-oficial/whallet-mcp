@@ -9,7 +9,7 @@ import { startAxiom } from "./axiom.js";
 import { BIND_HOST, SERVER_VERSION } from "./config.js";
 import { principalId, setSessionApiKey, type Principal } from "./context.js";
 import { checkApiKey } from "./http/api.js";
-import { apiKeyAuth, authorizeRequest, unauthorized } from "./http/auth.js";
+import { apiKeyAuth, auditDenied, authorizeRequest, unauthorized } from "./http/auth.js";
 import {
   BodyTimeoutError,
   BodyTooLargeError,
@@ -107,7 +107,7 @@ function mcpRoutes(sessions: SessionStore) {
   return new Elysia({ name: "mcp" })
     .options("/mcp", ({ request }) => preflight(request))
     .use(apiKeyAuth)
-    .post("/mcp", async ({ request, body, principal }) => {
+    .post("/mcp", async ({ request, body, principal, server }) => {
       const parsedBody = body ?? undefined;
       const sessionId = request.headers.get("mcp-session-id");
 
@@ -125,7 +125,7 @@ function mcpRoutes(sessions: SessionStore) {
       // Só chave confirmada abre sessão: senão, com a API fora do ar, chaves inventadas tomariam o lugar das reais.
       const keyCheck = await checkApiKey(principal.apiKey);
       if (keyCheck === "invalid") {
-        return unauthorized("Unauthorized: the API key was refused by Whallet.", "key_refused", true);
+        return auditDenied(unauthorized("Unauthorized: the API key was refused by Whallet.", "key_refused", true), request, server);
       }
       if (keyCheck === "unavailable") {
         return jsonRpcError(503, -32000, "Whallet API is unavailable, try again shortly", { "Retry-After": "10" });

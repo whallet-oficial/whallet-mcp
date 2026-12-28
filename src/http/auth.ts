@@ -52,6 +52,11 @@ export function authorizeRequest(request: Request): Principal | Response {
   return unauthorized("Unauthorized: this server only accepts its own access tokens or a Whallet API key.", "foreign_token", true);
 }
 
+export function auditDenied(response: Response, request: Request, server: Parameters<typeof getClientIp>[1]): Response {
+  audit("auth.denied", { reason: reasons.get(response), ip: getClientIp(request, server) });
+  return response;
+}
+
 /** Rotas registradas depois deste plugin exigem credencial e recebem `principal`. */
 export const apiKeyAuth = new Elysia({ name: "api-key-auth" })
   .derive({ as: "scoped" }, ({ request, set }) => {
@@ -60,7 +65,6 @@ export const apiKeyAuth = new Elysia({ name: "api-key-auth" })
   })
   .onBeforeHandle({ as: "scoped" }, ({ credential, request, server }) => {
     if (!(credential instanceof Response)) return;
-    audit("auth.denied", { reason: reasons.get(credential), ip: getClientIp(request, server) });
-    return credential;
+    return auditDenied(credential, request, server);
   })
   .resolve({ as: "scoped" }, ({ credential }) => ({ principal: credential as Principal }));

@@ -11,6 +11,7 @@ const MAX_LARGE_BODIES = 2;
 /** Uma resposta que nunca termina não segura a vaga para sempre. */
 const LARGE_BODY_HOLD_MS = 3 * 60 * 1000;
 const READ_TIMEOUT_MS = 60_000;
+const SMALL_READ_TIMEOUT_MS = 10_000;
 
 export class BodyTooLargeError extends Error {}
 export class InvalidJsonError extends Error {}
@@ -73,7 +74,7 @@ async function readText(request: Request, maxBytes: number): Promise<string> {
   const timer = setTimeout(() => {
     timedOut = true;
     void reader.cancel().catch(() => undefined);
-  }, READ_TIMEOUT_MS);
+  }, maxBytes > LARGE_BODY_BYTES ? READ_TIMEOUT_MS : SMALL_READ_TIMEOUT_MS);
 
   try {
     const chunks: Uint8Array[] = [];

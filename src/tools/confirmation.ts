@@ -83,9 +83,9 @@ export async function requireConfirmation({ server, name, args, confirmationToke
         },
       },
       ElicitResultSchema,
-      { timeout: TTL_MS },
+      { timeout: TTL_MS, signal: extra.signal },
     ).catch(() => undefined);
-    if (answer?.action === "accept" && answer.content?.confirm === true) return;
+    if (!extra.signal.aborted && answer?.action === "accept" && answer.content?.confirm === true) return;
     throw new UserFacingError("O usuário não confirmou. Nada foi executado.");
   }
 

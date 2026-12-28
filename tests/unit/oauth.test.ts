@@ -443,6 +443,10 @@ describe("client IP", () => {
   });
 });
 
+test("the client name on the consent page has no hidden characters or line breaks", () => {
+  expect(security.sanitizeClientName("Claude\u202e\u200b\n  Oficial")).toBe("Claude Oficial");
+});
+
 describe("rate limit store", () => {
   test("stays bounded under many distinct IPs", () => {
     const now = Date.now();

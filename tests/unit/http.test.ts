@@ -208,10 +208,12 @@ describe("security", () => {
     await client.callTool({ name: "createPayout", arguments: PIX });
     await client.close();
     await post({ Authorization: "Bearer ghp_someoneelsestoken123" }, {});
+    await connect({ Authorization: `Bearer ${REFUSED_KEY}` }).catch(() => undefined);
     stop();
     expect(events.map((e) => e.event)).toEqual(expect.arrayContaining(["session.open", "tool.request", "tool.call", "auth.denied"]));
+    expect(events.filter((e) => e.event === "auth.denied").map((e) => e.fields.reason)).toEqual(["foreign_token", "key_refused"]);
     const text = JSON.stringify(events);
-    for (const secret of [KEY, PIX.pix.key, "ghp_someoneelsestoken123", client.sessionId]) expect(text).not.toContain(secret);
+    for (const secret of [KEY, REFUSED_KEY, PIX.pix.key, "ghp_someoneelsestoken123", client.sessionId]) expect(text).not.toContain(secret);
   });
 });
 
