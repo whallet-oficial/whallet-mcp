@@ -1,21 +1,21 @@
 import { WHALLET_API_BASE, USER_AGENT } from "../config.js";
+import { UserFacingError } from "../errors.js";
+import { redact } from "../redact.js";
 import { resolveApiKey } from "../utils/api-key.js";
 
 function normalizePath(path: string): string {
   return path.startsWith("/") ? path : `/${path}`;
 }
 
+/** Só repassa o `error` do contrato da API; corpo cru (HTML, stack trace) não sai daqui. */
 function buildErrorMessage(status: number, bodyText: string): string {
-  let detail = bodyText;
   try {
-    const parsed = JSON.parse(bodyText) as { error?: string };
-    if (parsed?.error && typeof parsed.error === "string") {
-      detail = parsed.error;
-    }
+    const parsed = JSON.parse(bodyText) as { error?: unknown };
+    if (typeof parsed?.error === "string") return `HTTP ${status}: ${String(redact(parsed.error)).slice(0, 500)}`;
   } catch {
-    // use raw body
+    // corpo que não é JSON
   }
-  return `HTTP ${status}: ${detail}`;
+  return `HTTP ${status}: a API da Whallet recusou a chamada sem detalhar o motivo.`;
 }
 
 const COLD_START_STATUSES = new Set([502, 503, 504]);
@@ -32,7 +32,8 @@ export async function fetchWhallet(
 ): Promise<Response> {
   const { attemptTimeoutMs, ...rest } = init;
   const attempt = () =>
-    fetch(url, attemptTimeoutMs ? { ...rest, signal: AbortSignal.timeout(attemptTimeoutMs) } : rest);
+    // redirect: "error": a API não redireciona, e seguir um redirect levaria a chamada a outro endereço.
+    fetch(url, { ...rest, redirect: "error", ...(attemptTimeoutMs ? { signal: AbortSignal.timeout(attemptTimeoutMs) } : {}) });
   if ((rest.method ?? "GET").toUpperCase() !== "GET") return attempt();
 
   for (const delay of delaysMs) {
@@ -48,51 +49,71 @@ export async function fetchWhallet(
   return attempt();
 }
 
+const REQUEST_TIMEOUT_MS = 60_000;
+
 export type MakeWhalletRequestOptions = {
   path: string;
-  apiKey?: string;
-  /** MCP streamable session id (HTTP); stdio typically omits. */
+  /** MCP streamable session id (HTTP); stdio não tem. */
   sessionId?: string;
-} & Omit<RequestInit, "headers"> & {
-    headers?: HeadersInit;
-  };
+  method: "GET" | "POST";
+  body?: string;
+};
 
-export async function makeWhalletRequest<T = unknown>(
-  options: MakeWhalletRequestOptions
-): Promise<T> {
-  const {
-    path,
-    apiKey: apiKeyOverride,
-    sessionId,
-    headers: userHeaders,
-    ...fetchInit
-  } = options;
-  const url = `${WHALLET_API_BASE}${normalizePath(path)}`;
-  const authKey = resolveApiKey(sessionId, apiKeyOverride);
-  if (!authKey) {
-    throw new Error(
-      "API key é obrigatória. No HTTP, use Authorization: Bearer ou X-API-Key; em stdio use WHALLET_API_KEY ou --key; opcionalmente passe apiKey na ferramenta."
+export async function makeWhalletRequest<T = unknown>(options: MakeWhalletRequestOptions): Promise<T> {
+  const { path, sessionId, method, body } = options;
+  const apiKey = resolveApiKey(sessionId);
+  if (!apiKey) {
+    throw new UserFacingError("API key é obrigatória. No HTTP, conecte por OAuth ou use Authorization: Bearer; em stdio use WHALLET_API_KEY ou --key.");
+  }
+
+  let response: Response;
+  try {
+    response = await fetchWhallet(`${WHALLET_API_BASE}${normalizePath(path)}`, {
+      method,
+      body,
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "User-Agent": USER_AGENT,
+      },
+      attemptTimeoutMs: REQUEST_TIMEOUT_MS,
+    });
+  } catch {
+    throw new UserFacingError(
+      method === "GET"
+        ? "Não foi possível falar com a API da Whallet. Tente de novo em instantes."
+        : "A API da Whallet não respondeu e a operação pode ter sido feita. Consulte o resultado antes de repetir.",
     );
   }
 
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${authKey}`,
-    "Content-Type": "application/json",
-    "User-Agent": USER_AGENT,
-  };
-  if (userHeaders && typeof userHeaders === "object" && !Array.isArray(userHeaders)) {
-    Object.assign(headers, userHeaders as Record<string, string>);
+  if (!response.ok) throw new UserFacingError(buildErrorMessage(response.status, await response.text()));
+
+  const payload: unknown = await response.json().catch(() => null);
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+    throw new UserFacingError("A API da Whallet respondeu num formato inesperado.");
   }
+  return redact(payload) as T;
+}
 
-  const response = await fetchWhallet(url, {
-    ...fetchInit,
-    headers,
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(buildErrorMessage(response.status, errorText));
+/**
+ * Pergunta à API se a chave vale. `quick` faz uma tentativa curta, para não segurar a abertura da
+ * sessão enquanto a API sobe; o padrão espera o cold start.
+ */
+export async function checkApiKey(apiKey: string, quick = false): Promise<"valid" | "invalid" | "unavailable"> {
+  try {
+    const resp = await fetchWhallet(`${WHALLET_API_BASE}/stores/get`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": USER_AGENT },
+      attemptTimeoutMs: quick ? 3000 : 8000,
+    }, quick ? [] : undefined);
+    if (resp.status === 200) return "valid";
+    if (resp.status === 401 || resp.status === 403) {
+      // Chave com escopo sem STORE:READ: autenticou, só não pode ler a loja.
+      const body = (await resp.json().catch(() => null)) as { code?: unknown } | null;
+      return body?.code === "INSUFFICIENT_PERMISSIONS" ? "valid" : "invalid";
+    }
+    return "unavailable";
+  } catch {
+    return "unavailable";
   }
-
-  return response.json() as Promise<T>;
 }

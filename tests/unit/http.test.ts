@@ -1,18 +1,24 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { WHALLET_API_BASE } from "../../src/config.js";
 import { createApp } from "../../src/http-server.js";
+import { onAudit, type AuditEvent } from "../../src/telemetry.js";
 import { MAX_BODY_BYTES } from "../../src/http/body.js";
 import { TOOL_KINDS } from "../../src/tools/index.js";
 
 const KEY = "whk_test_http_123";
+const OTHER_KEY = "whk_test_other_123";
+const REFUSED_KEY = "whk_test_refused_123";
+const PIX = { amount: 500, pix: { type: "CPF", key: "52998224725" } };
 
 // Calls to the Whallet API are answered here; everything else hits the local test server.
 const apiCalls: Array<{ url: string; auth: string | null }> = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   if (String(input).startsWith(WHALLET_API_BASE)) {
+    if (new Headers(init?.headers).get("authorization") === `Bearer ${REFUSED_KEY}`) return Response.json({ code: "UNAUTHENTICATED" }, { status: 401 });
     apiCalls.push({ url: String(input), auth: new Headers(init?.headers).get("authorization") });
     return Response.json({ data: { id: "store_1", name: "Loja", balance: { available: 100 } }, success: true, error: null });
   }
@@ -37,14 +43,22 @@ afterAll(async () => {
   globalThis.fetch = realFetch;
 });
 
-async function connect(): Promise<Client> {
-  const client = new Client({ name: "test", version: "1.0.0" });
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
-      requestInit: { headers: { Authorization: `Bearer ${KEY}` } },
-    }),
-  );
-  return client;
+async function connect(headers: Record<string, string> = {}, client = new Client({ name: "test", version: "1.0.0" })) {
+  const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+    requestInit: { headers: { Authorization: `Bearer ${KEY}`, ...headers } },
+  });
+  await client.connect(transport);
+  return Object.assign(client, { sessionId: transport.sessionId! });
+}
+
+const textOf = (result: unknown) => (result as { content: Array<{ text: string }> }).content[0].text;
+
+function post(headers: Record<string, string>, body: unknown) {
+  return fetch(`${base}/mcp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...headers },
+    body: JSON.stringify(body),
+  });
 }
 
 describe("MCP over Streamable HTTP", () => {
@@ -77,6 +91,95 @@ describe("MCP over Streamable HTTP", () => {
     expect(result.isError).toBe(true);
     expect(apiCalls).toHaveLength(0);
     await client.close();
+  });
+});
+
+describe("security", () => {
+  test("a session answers only to the credential that opened it", async () => {
+    const client = await connect();
+    const list = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+    const stolen = await post({ Authorization: `Bearer ${OTHER_KEY}`, "mcp-session-id": client.sessionId }, list);
+    expect(stolen.status).toBe(404);
+    apiCalls.length = 0;
+    await client.callTool({ name: "getStore", arguments: {} });
+    expect(apiCalls[0].auth).toBe(`Bearer ${KEY}`);
+    await client.close();
+  });
+
+  test("a foreign Origin or Host is refused before the credential is read", async () => {
+    const init = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+    expect((await post({ Authorization: `Bearer ${KEY}`, Origin: "https://evil.example" }, init)).status).toBe(403);
+    expect((await post({ Authorization: `Bearer ${KEY}`, Host: "evil.example" }, init)).status).toBe(403);
+  });
+
+  test("a key the API refuses opens no session", async () => {
+    await expect(connect({ Authorization: `Bearer ${REFUSED_KEY}` })).rejects.toThrow();
+  });
+
+  test("without a credential the body is not even parsed", async () => {
+    const res = await fetch(`${base}/mcp`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{nope" });
+    expect(res.status).toBe(401);
+  });
+
+  test("unknown arguments, including apiKey, are refused", async () => {
+    const client = await connect();
+    apiCalls.length = 0;
+    const result = await client.callTool({ name: "getStore", arguments: { apiKey: OTHER_KEY } });
+    expect(result.isError).toBe(true);
+    expect(apiCalls).toHaveLength(0);
+    await client.close();
+  });
+
+  test("read-only sessions neither list nor run write tools", async () => {
+    const client = await connect({ "X-MCP-Read-Only": "1" });
+    const { tools } = await client.listTools();
+    expect(tools.length).toBeGreaterThan(0);
+    expect(tools.every((t) => t.annotations?.readOnlyHint)).toBe(true);
+    apiCalls.length = 0;
+    expect((await client.callTool({ name: "createPayout", arguments: PIX })).isError).toBe(true);
+    expect(apiCalls).toHaveLength(0);
+    await client.close();
+  });
+
+  test("without elicitation, moving money takes a second call with a code bound to the arguments", async () => {
+    const client = await connect();
+    apiCalls.length = 0;
+    const asked = await client.callTool({ name: "createPayout", arguments: PIX });
+    expect(asked.isError).toBe(true);
+    const confirmationToken = /confirmationToken="([^"]+)"/.exec(textOf(asked))![1];
+
+    const changed = await client.callTool({ name: "createPayout", arguments: { ...PIX, amount: 99_999, confirmationToken } });
+    expect(changed.isError).toBe(true);
+    expect(apiCalls).toHaveLength(0);
+
+    expect((await client.callTool({ name: "createPayout", arguments: { ...PIX, confirmationToken } })).isError).toBeFalsy();
+    expect(apiCalls).toHaveLength(1);
+    expect((await client.callTool({ name: "createPayout", arguments: { ...PIX, confirmationToken } })).isError).toBe(true);
+    expect(apiCalls).toHaveLength(1);
+    await client.close();
+  });
+
+  test.each([["accept", 1], ["decline", 0]] as const)("with elicitation, the person answers: %s", async (action, expected) => {
+    const eliciting = new Client({ name: "test", version: "1.0.0" }, { capabilities: { elicitation: {} } });
+    eliciting.setRequestHandler(ElicitRequestSchema, () => (action === "accept" ? { action, content: { confirm: true } } : { action }));
+    const client = await connect({}, eliciting);
+    apiCalls.length = 0;
+    await client.callTool({ name: "createPayout", arguments: PIX });
+    expect(apiCalls).toHaveLength(expected);
+    await client.close();
+  });
+
+  test("the audit trail has the calls and none of the secrets", async () => {
+    const events: AuditEvent[] = [];
+    const stop = onAudit((event) => events.push(event));
+    const client = await connect();
+    await client.callTool({ name: "createPayout", arguments: PIX });
+    await client.close();
+    await post({ Authorization: "Bearer ghp_someoneelsestoken123" }, {});
+    stop();
+    expect(events.map((e) => e.event)).toEqual(expect.arrayContaining(["session.open", "tool.request", "tool.call", "auth.denied"]));
+    const text = JSON.stringify(events);
+    for (const secret of [KEY, PIX.pix.key, "ghp_someoneelsestoken123", client.sessionId]) expect(text).not.toContain(secret);
   });
 });
 
@@ -135,12 +238,15 @@ describe("HTTP edges", () => {
     expect((await res.json()).error.code).toBe(-32600);
   });
 
-  test("CORS preflight is answered on every route, without auth", async () => {
-    for (const path of ["/mcp", "/token", "/register"]) {
+  test("OAuth endpoints answer the preflight of any origin; /mcp does not", async () => {
+    for (const path of ["/token", "/register"]) {
       const res = await fetch(`${base}${path}`, { method: "OPTIONS" });
       expect(res.status).toBe(204);
       expect(res.headers.get("access-control-allow-origin")).toBe("*");
     }
+    const mcp = await fetch(`${base}/mcp`, { method: "OPTIONS", headers: { Origin: "https://evil.example" } });
+    expect(mcp.status).toBe(403);
+    expect(mcp.headers.get("access-control-allow-origin")).toBeNull();
   });
 
   test("unknown route → 404 in plain text", async () => {

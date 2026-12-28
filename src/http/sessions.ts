@@ -21,11 +21,15 @@ export interface ClosableSession {
 interface Entry {
   parts: ClosableSession[];
   lastSeen: number;
+  /** principalId de quem abriu */
+  owner: string;
 }
 
 export interface SessionStoreOptions {
   idleTtlMs: number;
   maxSessions: number;
+  /** Teto por dono: uma chave só não expulsa as sessões dos outros */
+  maxPerOwner?: number;
   now?: () => number;
 }
 
@@ -49,11 +53,17 @@ export function createSessionStore<T extends ClosableSession>(options: SessionSt
     }
   }
 
-  function oldest(): string | undefined {
+  function countOf(owner: string): number {
+    let count = 0;
+    for (const entry of entries.values()) if (entry.owner === owner) count++;
+    return count;
+  }
+
+  function oldest(owner?: string): string | undefined {
     let found: string | undefined;
     let at = Number.POSITIVE_INFINITY;
     for (const [id, entry] of entries) {
-      if (entry.lastSeen < at) {
+      if (entry.lastSeen < at && (owner === undefined || entry.owner === owner)) {
         at = entry.lastSeen;
         found = id;
       }
@@ -62,8 +72,13 @@ export function createSessionStore<T extends ClosableSession>(options: SessionSt
   }
 
   return {
-    /** Abre espaço pra uma sessão nova: fecha a mais parada se o teto foi atingido */
-    async makeRoom(): Promise<void> {
+    /** Abre espaço pra uma sessão nova: fecha a mais parada do dono, e depois a de todos, se o teto foi atingido */
+    async makeRoom(owner: string): Promise<void> {
+      while (countOf(owner) >= (options.maxPerOwner ?? options.maxSessions)) {
+        const id = oldest(owner);
+        if (!id) break;
+        await close(id);
+      }
       while (entries.size >= options.maxSessions) {
         const id = oldest();
         if (!id) return;
@@ -72,14 +87,14 @@ export function createSessionStore<T extends ClosableSession>(options: SessionSt
     },
 
     /** `parts`: o que fechar junto com a sessão (o transport e o McpServer dela) */
-    add(sessionId: string, transport: T, parts: ClosableSession[]): void {
-      entries.set(sessionId, { transport, parts, lastSeen: now() });
+    add(sessionId: string, transport: T, parts: ClosableSession[], owner: string): void {
+      entries.set(sessionId, { transport, parts, owner, lastSeen: now() });
     },
 
-    /** Devolve o transport e marca a sessão como ativa agora */
-    get(sessionId: string): T | undefined {
+    /** Devolve o transport e marca a sessão como ativa agora. De outro dono, é como se não existisse. */
+    get(sessionId: string, owner: string): T | undefined {
       const entry = entries.get(sessionId);
-      if (!entry) return undefined;
+      if (!entry || entry.owner !== owner) return undefined;
       entry.lastSeen = now();
       return entry.transport;
     },

@@ -1,18 +1,12 @@
 import type { ZodRawShapeCompat } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import { z } from "zod";
+import { UserFacingError } from "../errors.js";
+import { audit } from "../telemetry.js";
 
 /** O que os registerXxxTools usam do McpServer: registrar com nome, descrição, schema e handler. */
 export type ToolRegistrar = {
   tool(name: string, description: string, schema: ZodRawShapeCompat, handler: (...args: any[]) => unknown): unknown;
 };
-
-const API_KEY_DESC =
-  "Override opcional. Em HTTP multi-tenant prefira Authorization ou X-API-Key; em stdio use WHALLET_API_KEY.";
-
-/** Optional zod schema for the `apiKey` parameter. */
-export function apiKeyParam() {
-  return z.string().optional().describe(API_KEY_DESC);
-}
 
 export const dateParam = z.string().optional().describe("YYYY-MM-DD, horário de Brasília (inclusive).");
 
@@ -139,13 +133,18 @@ export function buildQuery(
   return s ? `?${s}` : "";
 }
 
-/** Erro de ferramenta: `isError` faz o cliente mostrar a falha ao modelo como falha, não como resultado. */
+/**
+ * Erro de ferramenta: `isError` faz o cliente mostrar a falha ao modelo como falha, não como resultado.
+ * Só a mensagem de UserFacingError sai; o resto é erro nosso e vai para o log.
+ */
 export function toolError(e: unknown): { content: Array<{ type: "text"; text: string }>; isError: true } {
+  const known = e instanceof UserFacingError;
+  if (!known) audit("tool.internal_error", { error: e instanceof Error ? `${e.name}: ${e.message}`.slice(0, 300) : typeof e });
   return {
     content: [
       {
         type: "text",
-        text: e instanceof Error ? e.message : "Erro desconhecido",
+        text: known ? e.message : "Erro interno do servidor MCP. A operação pode não ter sido concluída: consulte antes de repetir.",
       },
     ],
     isError: true,

@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { makeWhalletRequest } from "../http/api.js";
 import {
-  apiKeyParam,
   buildQuery,
   checkoutCreateBody,
   checkoutCreateShape,
@@ -17,7 +16,6 @@ export function registerCheckoutTools(server: ToolRegistrar) {
     "createCheckout",
     "Cria checkout de pagamento único (ONE_TIME) com produtos já cadastrados e devolve a URL da página de pagamento.",
     {
-      apiKey: apiKeyParam(),
       ...checkoutCreateShape,
       customerId: z.string().optional().describe("Cliente já cadastrado (cust_...); com nome e CPF/CNPJ, a página não pede os dados."),
     },
@@ -28,7 +26,6 @@ export function registerCheckoutTools(server: ToolRegistrar) {
 
         const res = await makeWhalletRequest<any>({
           path: "/checkouts/create",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify(body),
@@ -52,7 +49,6 @@ export function registerCheckoutTools(server: ToolRegistrar) {
     "listCheckouts",
     "Lista checkouts (pagamento único).",
     {
-      apiKey: apiKeyParam(),
       after: z.string().optional(),
       before: z.string().optional(),
       limit: z.number().min(1).max(100).optional(),
@@ -80,7 +76,6 @@ export function registerCheckoutTools(server: ToolRegistrar) {
             startDate: p.startDate,
             endDate: p.endDate,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -99,7 +94,6 @@ export function registerCheckoutTools(server: ToolRegistrar) {
     "getCheckout",
     "Obtém um checkout de pagamento único por id, externalId, customerId ou method. Checkout de assinatura: use getSubscriptionCheckout.",
     {
-      apiKey: apiKeyParam(),
       id: z.string().optional(),
       externalId: z.string().optional(),
       customerId: z.string().optional(),
@@ -115,7 +109,6 @@ export function registerCheckoutTools(server: ToolRegistrar) {
             customerId: p.customerId,
             method: p.method,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -130,7 +123,6 @@ export function registerCheckoutTools(server: ToolRegistrar) {
     "deleteCheckout",
     "Remove um checkout (irreversível).",
     {
-      apiKey: apiKeyParam(),
       id: z.string(),
     },
     async (params, extra) => {
@@ -138,7 +130,6 @@ export function registerCheckoutTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/checkouts/delete${buildQuery({ id: p.id })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: "{}",
@@ -154,7 +145,6 @@ export function registerCheckoutTools(server: ToolRegistrar) {
     "refundCheckout",
     "Reembolsa integralmente um checkout pago com Pix, devolvendo o dinheiro ao cliente. Reembolso parcial e boleto não são suportados.",
     {
-      apiKey: apiKeyParam(),
       id: z.string().describe("O bill_ do checkout ou o pix_char_ do pagamento Pix."),
       reason: z.string().max(500).optional().describe("Motivo do reembolso."),
     },
@@ -165,7 +155,6 @@ export function registerCheckoutTools(server: ToolRegistrar) {
         if (p.reason) body.reason = p.reason;
         const res = await makeWhalletRequest<any>({
           path: "/checkouts/refund",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify(body),

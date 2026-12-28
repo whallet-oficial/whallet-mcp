@@ -5,14 +5,19 @@ import { heapStats } from "bun:jsc";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { Elysia } from "elysia";
-import { SERVER_VERSION } from "./config.js";
-import { setSessionApiKey } from "./context.js";
-import { apiKeyAuth } from "./http/auth.js";
-import { BodyTooLargeError, InvalidJsonError, parseBody } from "./http/body.js";
+import { startAxiom } from "./axiom.js";
+import { BIND_HOST, SERVER_VERSION } from "./config.js";
+import { principalId, setSessionApiKey, type Principal } from "./context.js";
+import { checkApiKey } from "./http/api.js";
+import { apiKeyAuth, authorizeRequest, unauthorized } from "./http/auth.js";
+import { BodyTooLargeError, bodyParser, InvalidJsonError, MAX_BODY_BYTES } from "./http/body.js";
 import { jsonRpcError } from "./http/json-rpc.js";
 import { createSessionStore } from "./http/sessions.js";
+import { preflight } from "./http/origin.js";
 import { oauthRoutes } from "./oauth/routes.js";
 import { createServer } from "./server.js";
+import { audit, BUILD, safeArgs, sessionRef } from "./telemetry.js";
+import { catalogHash } from "./tools/catalog.js";
 
 /**
  * Sessions live in memory, so every deploy/restart drops them. The spec says an
@@ -31,6 +36,8 @@ function plainText(status: number, text: string): Response {
 const SESSION_IDLE_TTL_MS = Number(process.env.MCP_SESSION_IDLE_TTL_MS ?? 30 * 60 * 1000);
 /** Teto de sessões abertas: ~1 MB cada */
 const MAX_SESSIONS = Number(process.env.MCP_MAX_SESSIONS ?? 200);
+/** Uma chave só não pode expulsar as sessões das outras */
+const MAX_SESSIONS_PER_KEY = Number(process.env.MCP_MAX_SESSIONS_PER_KEY ?? 20);
 const SWEEP_INTERVAL_MS = 60 * 1000;
 /** Máximo do Bun. O keep-alive do SSE sai a cada 15 s; o padrão de 10 s do Bun cortaria o stream antes. */
 const IDLE_TIMEOUT_SECONDS = 255;
@@ -38,15 +45,17 @@ const IDLE_TIMEOUT_SECONDS = 255;
 type Transport = WebStandardStreamableHTTPServerTransport;
 type SessionStore = ReturnType<typeof createSessionStore<Transport>>;
 
-async function openSession(sessions: SessionStore, apiKey: string): Promise<Transport> {
-  await sessions.makeRoom();
+async function openSession(sessions: SessionStore, principal: Principal): Promise<Transport> {
+  const owner = principalId(principal);
+  await sessions.makeRoom(owner);
 
-  const server = createServer();
+  const server = createServer({ readOnly: principal.readOnly });
   const transport: Transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: () => randomUUID(),
     onsessioninitialized: (sid) => {
-      sessions.add(sid, transport, [transport, server]);
-      setSessionApiKey(sid, apiKey);
+      sessions.add(sid, transport, [transport, server], owner);
+      setSessionApiKey(sid, principal.apiKey);
+      audit("session.open", { principal: owner, session: sessionRef(sid) });
     },
   });
   transport.onclose = () => {
@@ -57,36 +66,59 @@ async function openSession(sessions: SessionStore, apiKey: string): Promise<Tran
   return transport;
 }
 
+/** O pedido como chegou, antes da validação: a chamada recusada pelo schema também fica registrada. */
+function auditRequest(body: unknown, principal: Principal, sessionId: string | null): void {
+  for (const message of (Array.isArray(body) ? body : [body]).slice(0, 20)) {
+    if (message?.method !== "tools/call") continue;
+    audit("tool.request", {
+      tool: String(message.params?.name).slice(0, 64),
+      args: safeArgs(message.params?.arguments),
+      principal: principalId(principal),
+      session: sessionRef(sessionId),
+    });
+  }
+}
+
+const parseMcpBody = bodyParser(MAX_BODY_BYTES);
+
 function mcpRoutes(sessions: SessionStore) {
-  const handleSessionRequest = ({ request, validatedApiKey }: { request: Request; validatedApiKey: string }) => {
+  const handleSessionRequest = ({ request, principal }: { request: Request; principal: Principal }) => {
     const sessionId = request.headers.get("mcp-session-id");
     if (!sessionId) return plainText(400, "Invalid or missing session ID");
 
-    const transport = sessions.get(sessionId);
+    const transport = sessions.get(sessionId, principalId(principal));
     if (!transport) return unknownSession();
-    setSessionApiKey(sessionId, validatedApiKey);
     return transport.handleRequest(request);
   };
 
   return new Elysia({ name: "mcp" })
+    .options("/mcp", ({ request }) => preflight(request))
     .use(apiKeyAuth)
-    .post("/mcp", async ({ request, body, validatedApiKey }) => {
+    .post("/mcp", async ({ request, body, principal }) => {
       const parsedBody = body ?? undefined;
       const sessionId = request.headers.get("mcp-session-id");
 
+      auditRequest(parsedBody, principal, sessionId);
+
       if (sessionId) {
-        const transport = sessions.get(sessionId);
+        const transport = sessions.get(sessionId, principalId(principal));
         if (!transport) return unknownSession();
-        setSessionApiKey(sessionId, validatedApiKey);
         return transport.handleRequest(request, { parsedBody });
       }
 
       if (!isInitializeRequest(parsedBody)) {
         return jsonRpcError(400, -32000, "Bad Request: No valid session ID provided");
       }
-      const transport = await openSession(sessions, validatedApiKey);
+      // Sem isto, uma chave inventada abriria sessões. API fora do ar não impede: cada ferramenta valida de novo.
+      if ((await checkApiKey(principal.apiKey, true)) === "invalid") {
+        return unauthorized("Unauthorized: the API key was refused by Whallet.", "key_refused", true);
+      }
+      const transport = await openSession(sessions, principal);
       return transport.handleRequest(request, { parsedBody });
-    }, { parse: parseBody })
+    }, {
+      // O parser roda antes da autenticação: sem credencial, o corpo nem é lido.
+      parse: (context) => (authorizeRequest(context.request) instanceof Response ? null : parseMcpBody(context)),
+    })
     .get("/mcp", handleSessionRequest)
     .delete("/mcp", handleSessionRequest);
 }
@@ -95,6 +127,7 @@ export function createApp() {
   const sessions = createSessionStore<Transport>({
     idleTtlMs: SESSION_IDLE_TTL_MS,
     maxSessions: MAX_SESSIONS,
+    maxPerOwner: MAX_SESSIONS_PER_KEY,
   });
 
   const app = new Elysia({ serve: { idleTimeout: IDLE_TIMEOUT_SECONDS } })
@@ -106,7 +139,7 @@ export function createApp() {
         return jsonRpcError(400, -32700, "Parse error: invalid JSON");
       }
       if (code === "NOT_FOUND") return plainText(404, "Not Found");
-      console.error("Erro não tratado:", error);
+      audit("http.internal_error", { error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : String(code) });
       return jsonRpcError(500, -32603, "Internal error");
     })
     .get("/health", () => {
@@ -114,6 +147,7 @@ export function createApp() {
       return {
         status: "ok",
         version: SERVER_VERSION,
+        build: BUILD,
         sessions: sessions.size,
         memory: { rssMb: mb(process.memoryUsage().rss), heapMb: mb(heapStats().heapSize) },
       };
@@ -134,13 +168,22 @@ function main(): void {
     if (sessions.takeClosedCount() > 0) gc(true);
   }, SWEEP_INTERVAL_MS).unref();
 
+  const { AXIOM_TOKEN, AXIOM_LOGS_DATASET } = process.env;
+  const flushLogs = AXIOM_TOKEN && AXIOM_LOGS_DATASET ? startAxiom(AXIOM_TOKEN, AXIOM_LOGS_DATASET) : undefined;
+
+  if (!process.env.MCP_TOKEN_KEY?.trim()) {
+    console.error("MCP_TOKEN_KEY não definida: usando uma chave temporária; os tokens OAuth não sobrevivem a um restart.");
+  }
+
   const port = parseInt(process.env.MCP_PORT || process.env.PORT || "3002", 10);
-  app.listen(port, () => {
-    console.error(`Whallet MCP Server ${SERVER_VERSION} em http://localhost:${port}/mcp`);
+  app.listen({ port, hostname: BIND_HOST }, () => {
+    console.error(`Whallet MCP Server ${SERVER_VERSION} em http://${BIND_HOST}:${port}/mcp`);
+    void catalogHash().then((catalog) => audit("server.start", { catalog, host: BIND_HOST, port }));
   });
 
   const shutdown = async () => {
     await sessions.closeAll();
+    await flushLogs?.();
     process.exit(0);
   };
   process.on("SIGINT", shutdown);

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { makeWhalletRequest } from "../http/api.js";
-import { apiKeyParam, buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
+import { buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
 
 const couponStatus = z.enum(["ACTIVE", "DISABLED"]);
 
@@ -9,7 +9,6 @@ export function registerCouponTools(server: ToolRegistrar) {
     "createCoupon",
     "Cria cupom de desconto.",
     {
-      apiKey: apiKeyParam(),
       code: z.string().describe("Código que o cliente digita no checkout; diferencia maiúsculas e vira o id do cupom."),
       discountKind: z.enum(["PERCENTAGE", "FIXED"]),
       discount: z
@@ -38,7 +37,6 @@ export function registerCouponTools(server: ToolRegistrar) {
 
         const res = await makeWhalletRequest<any>({
           path: "/coupons/create",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify(body),
@@ -57,7 +55,6 @@ export function registerCouponTools(server: ToolRegistrar) {
     "listCoupons",
     "Lista cupons.",
     {
-      apiKey: apiKeyParam(),
       after: z.string().optional(),
       before: z.string().optional(),
       limit: z.number().min(1).max(100).optional(),
@@ -79,7 +76,6 @@ export function registerCouponTools(server: ToolRegistrar) {
             startDate: p.startDate,
             endDate: p.endDate,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -97,7 +93,6 @@ export function registerCouponTools(server: ToolRegistrar) {
     "getCoupon",
     "Busca cupom por id.",
     {
-      apiKey: apiKeyParam(),
       id: z.string().describe("ID do cupom."),
       status: z.enum(["ACTIVE", "DISABLED", "DELETED"]).optional(),
     },
@@ -106,7 +101,6 @@ export function registerCouponTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/coupons/get${buildQuery({ id: p.id, status: p.status })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -121,7 +115,6 @@ export function registerCouponTools(server: ToolRegistrar) {
     "deleteCoupon",
     "Remove cupom.",
     {
-      apiKey: apiKeyParam(),
       id: z.string(),
     },
     async (params, extra) => {
@@ -129,7 +122,6 @@ export function registerCouponTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/coupons/delete${buildQuery({ id: p.id })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: "{}",
@@ -145,7 +137,6 @@ export function registerCouponTools(server: ToolRegistrar) {
     "toggleCoupon",
     "Alterna cupom entre ativo (ACTIVE) e desativado (DISABLED).",
     {
-      apiKey: apiKeyParam(),
       id: z.string(),
     },
     async (params, extra) => {
@@ -153,7 +144,6 @@ export function registerCouponTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: "/coupons/toggle",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify({ id: p.id }),

@@ -5,7 +5,6 @@ import { registerCheckoutTools } from "../../src/tools/checkouts.js";
 import { registerPaymentLinkTools } from "../../src/tools/payment-links.js";
 import { registerTransparentTools } from "../../src/tools/transparents.js";
 
-const KEY = "whk_test_secret_123";
 afterEach(() => restoreFetch());
 
 // Real refund response shape is { id, status, amount, reason, originalId, createdAt } — no `refundPublicId` field.
@@ -16,7 +15,7 @@ describe("refundCheckout", () => {
     expect(tools.has("refundCheckout")).toBe(true);
     const calls = stubFetch({ data: { id: "tran_refund789", status: "REFUNDED" } });
     const out = await tools.get("refundCheckout")!.handler(
-      { apiKey: KEY, id: "bill_abc", reason: "cancelado" },
+      { id: "bill_abc", reason: "cancelado" },
       {}
     );
     expect(calls[0].url).toBe("https://api.whallet.org/v1/checkouts/refund");
@@ -27,7 +26,7 @@ describe("refundCheckout", () => {
   test("omits reason when absent", async () => {
     const tools = collectTools(registerCheckoutTools);
     const calls = stubFetch({ data: { id: "tran_x", status: "REFUNDED" } });
-    await tools.get("refundCheckout")!.handler({ apiKey: KEY, id: "char_1" }, {});
+    await tools.get("refundCheckout")!.handler({ id: "char_1" }, {});
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ id: "char_1" });
   });
 });
@@ -37,7 +36,7 @@ describe("refundPaymentLink", () => {
     const tools = collectTools(registerPaymentLinkTools);
     expect(tools.has("refundPaymentLink")).toBe(true);
     const calls = stubFetch({ data: { id: "tran_pl", status: "REFUNDED" } });
-    const out = await tools.get("refundPaymentLink")!.handler({ apiKey: KEY, id: "char_pl" }, {});
+    const out = await tools.get("refundPaymentLink")!.handler({ id: "char_pl" }, {});
     expect(calls[0].url).toBe("https://api.whallet.org/v1/payment-links/refund");
     expect(calls[0].init.method).toBe("POST");
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ id: "char_pl" });
@@ -50,7 +49,7 @@ describe("refundTransparent", () => {
     const tools = collectTools(registerTransparentTools);
     expect(tools.has("refundTransparent")).toBe(true);
     const calls = stubFetch({ data: { id: "tran_tp", status: "REFUNDED" } });
-    const out = await tools.get("refundTransparent")!.handler({ apiKey: KEY, id: "pix_char_1" }, {});
+    const out = await tools.get("refundTransparent")!.handler({ id: "pix_char_1" }, {});
     expect(calls[0].url).toBe("https://api.whallet.org/v1/transparents/refund");
     expect(calls[0].init.method).toBe("POST");
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ id: "pix_char_1" });

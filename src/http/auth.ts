@@ -1,38 +1,66 @@
 import { Elysia } from "elysia";
-import { apiKey as globalApiKey } from "../config.js";
-import { serverBase } from "../oauth/routes.js";
+import { PUBLIC_BASE_URL } from "../config.js";
+import type { Principal } from "../context.js";
+import { getClientIp } from "../oauth/security.js";
 import { ACCESS_TOKEN_PREFIX, resolveAccessToken } from "../oauth/store.js";
+import { audit } from "../telemetry.js";
+import { looksLikeApiKey } from "../utils/api-key.js";
 import { jsonRpcError } from "./json-rpc.js";
+import { corsHeaders, originError } from "./origin.js";
 
-function unauthorized(message: string, invalidToken = false): Response {
-  const resourceMetadataUrl = `${serverBase()}/.well-known/oauth-protected-resource`;
+/** Por que a credencial foi recusada; só para o log. */
+const reasons = new WeakMap<Response, string>();
+
+export function unauthorized(message: string, reason: string, invalidToken = false): Response {
   const error = invalidToken ? ', error="invalid_token"' : "";
-  return jsonRpcError(401, -32001, message, {
-    "WWW-Authenticate": `Bearer realm="whallet-mcp"${error}, resource_metadata="${resourceMetadataUrl}"`,
+  const response = jsonRpcError(401, -32001, message, {
+    "WWW-Authenticate": `Bearer realm="whallet-mcp"${error}, resource_metadata="${PUBLIC_BASE_URL}/.well-known/oauth-protected-resource"`,
   });
+  reasons.set(response, reason);
+  return response;
 }
 
 /**
- * Extract API key from Authorization (Bearer) or X-API-Key, else global config.
- * OAuth access tokens (mcp_at_…) are resolved to the API key they were issued for;
- * anything else is taken as the API key itself.
+ * Quem está chamando, ou a resposta de recusa. Duas credenciais valem: o access token emitido por
+ * este servidor (mcp_at_…) e a chave de API da Whallet (whk_…), em Authorization ou X-API-Key.
+ * Qualquer outro token é recusado aqui, sem ser repassado à API.
  */
-function resolveRequestApiKey(headers: Headers): string | Response {
-  const authHeader = headers.get("authorization");
-  const fromRequest = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : headers.get("x-api-key");
-  const key = fromRequest?.trim() || globalApiKey?.trim() || "";
-
-  if (key.startsWith(ACCESS_TOKEN_PREFIX)) {
-    return resolveAccessToken(key)
-      ?? unauthorized("Unauthorized: access token is invalid or was revoked. Reconnect via OAuth.", true);
+export function authorizeRequest(request: Request): Principal | Response {
+  const refused = originError(request);
+  if (refused) {
+    const response = jsonRpcError(403, -32001, `Forbidden: ${refused} not allowed`);
+    reasons.set(response, refused);
+    return response;
   }
-  return key || unauthorized("Unauthorized: connect via OAuth or pass Authorization: Bearer <key>.");
+
+  const { headers } = request;
+  const bearer = /^Bearer (.+)$/i.exec(headers.get("authorization") ?? "")?.[1];
+  const credential = (bearer ?? headers.get("x-api-key") ?? "").trim();
+  if (!credential) {
+    return unauthorized("Unauthorized: connect via OAuth or pass Authorization: Bearer <key>.", "missing");
+  }
+
+  // Quem manda o header só reduz o próprio acesso, nunca aumenta.
+  const readOnly = headers.get("x-mcp-read-only") === "1";
+
+  if (credential.startsWith(ACCESS_TOKEN_PREFIX)) {
+    const principal = resolveAccessToken(credential);
+    if (principal) return { ...principal, readOnly: principal.readOnly || readOnly };
+    return unauthorized("Unauthorized: access token is invalid, expired or was revoked.", "invalid_token", true);
+  }
+  if (looksLikeApiKey(credential)) return { apiKey: credential, readOnly };
+  return unauthorized("Unauthorized: this server only accepts its own access tokens or a Whallet API key.", "foreign_token", true);
 }
 
-/** Rotas registradas depois deste plugin exigem credencial e recebem `validatedApiKey`. */
+/** Rotas registradas depois deste plugin exigem credencial e recebem `principal`. */
 export const apiKeyAuth = new Elysia({ name: "api-key-auth" })
-  .derive({ as: "scoped" }, ({ request }) => ({ credential: resolveRequestApiKey(request.headers) }))
-  .onBeforeHandle({ as: "scoped" }, ({ credential }) => {
-    if (credential instanceof Response) return credential;
+  .derive({ as: "scoped" }, ({ request, set }) => {
+    Object.assign(set.headers, corsHeaders(request));
+    return { credential: authorizeRequest(request) };
   })
-  .resolve({ as: "scoped" }, ({ credential }) => ({ validatedApiKey: credential as string }));
+  .onBeforeHandle({ as: "scoped" }, ({ credential, request, server }) => {
+    if (!(credential instanceof Response)) return;
+    audit("auth.denied", { reason: reasons.get(credential), ip: getClientIp(request, server) });
+    return credential;
+  })
+  .resolve({ as: "scoped" }, ({ credential }) => ({ principal: credential as Principal }));

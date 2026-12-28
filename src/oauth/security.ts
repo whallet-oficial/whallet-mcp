@@ -112,6 +112,8 @@ export function verifyCsrf(req: Request, submitted: string | undefined): boolean
 // ---------------------------------------------------------------------------
 
 export function verifyPkce(verifier: string, challenge: string): boolean {
+  // RFC 7636 §4.1: 43 a 128 caracteres; menos que isso dá para adivinhar.
+  if (!/^[\w.~-]{43,128}$/.test(verifier)) return false;
   const computed = createHash("sha256").update(verifier).digest("base64url");
   return safeEqual(computed, challenge);
 }

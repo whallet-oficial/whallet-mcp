@@ -9,7 +9,6 @@ import { registerTransparentTools } from "../../src/tools/transparents.js";
 import { registerPixSendTools } from "../../src/tools/pix-send.js";
 import { registerCouponTools } from "../../src/tools/coupons.js";
 
-const KEY = "whk_test_secret_123";
 afterEach(() => restoreFetch());
 
 describe("createPayout", () => {
@@ -17,7 +16,7 @@ describe("createPayout", () => {
     const tools = collectTools(registerPayoutTools);
     const calls = stubFetch({ data: { id: "pay_1", status: "PENDING", amount: 5000 } });
     await tools.get("createPayout")!.handler(
-      { apiKey: KEY, amount: 5000, pix: { type: "CPF", key: "12345678901" } },
+      { amount: 5000, pix: { type: "CPF", key: "12345678901" } },
       {}
     );
     expect(JSON.parse(String(calls[0].init.body))).toEqual({
@@ -31,7 +30,7 @@ describe("getStore", () => {
   test("GET /stores/get", async () => {
     const tools = collectTools(registerStoreTools);
     const calls = stubFetch({ data: { id: "store_1", name: "Loja", balance: { available: 0 } } });
-    await tools.get("getStore")!.handler({ apiKey: KEY }, {});
+    await tools.get("getStore")!.handler({}, {});
     expect(calls[0].url).toBe("https://api.whallet.org/v1/stores/get");
   });
 });
@@ -41,7 +40,7 @@ describe("listStores", () => {
     const tools = collectTools(registerStoreTools);
     expect(tools.has("listStores")).toBe(true);
     const calls = stubFetch({ data: [{ id: "store_1", name: "Loja" }] });
-    await tools.get("listStores")!.handler({ apiKey: KEY }, {});
+    await tools.get("listStores")!.handler({}, {});
     expect(calls[0].url).toBe("https://api.whallet.org/v1/stores/list");
   });
 });
@@ -51,7 +50,7 @@ describe("deleteCheckout / deletePaymentLink", () => {
     const tools = collectTools(registerCheckoutTools);
     expect(tools.has("deleteCheckout")).toBe(true);
     const calls = stubFetch({ data: { id: "bill_1" } });
-    await tools.get("deleteCheckout")!.handler({ apiKey: KEY, id: "bill_1" }, {});
+    await tools.get("deleteCheckout")!.handler({ id: "bill_1" }, {});
     expect(calls[0].url).toBe("https://api.whallet.org/v1/checkouts/delete?id=bill_1");
     expect(calls[0].init.method).toBe("POST");
   });
@@ -60,7 +59,7 @@ describe("deleteCheckout / deletePaymentLink", () => {
     const tools = collectTools(registerPaymentLinkTools);
     expect(tools.has("deletePaymentLink")).toBe(true);
     const calls = stubFetch({ data: { id: "bill_2" } });
-    await tools.get("deletePaymentLink")!.handler({ apiKey: KEY, id: "bill_2" }, {});
+    await tools.get("deletePaymentLink")!.handler({ id: "bill_2" }, {});
     expect(calls[0].url).toBe("https://api.whallet.org/v1/payment-links/delete?id=bill_2");
     expect(calls[0].init.method).toBe("POST");
   });
@@ -72,7 +71,7 @@ describe("createTransparentBoleto", () => {
     expect(tools.has("createTransparentBoleto")).toBe(true);
     const calls = stubFetch({ data: { id: "bol_1", status: "PENDING", url: "https://x/pay/bol_1/boleto", barCode: "123" } });
     await tools.get("createTransparentBoleto")!.handler(
-      { apiKey: KEY, amount: 1000, customer: { name: "Ana", taxId: "123" } },
+      { amount: 1000, customer: { name: "Ana", taxId: "123" } },
       {}
     );
     expect(calls[0].url).toBe("https://api.whallet.org/v1/transparents/create");
@@ -88,7 +87,7 @@ describe("getTransparent", () => {
     const tools = collectTools(registerTransparentTools);
     expect(tools.has("getTransparent")).toBe(true);
     const calls = stubFetch({ data: { id: "pix_1", status: "PENDING" } });
-    await tools.get("getTransparent")!.handler({ apiKey: KEY, id: "pix_1" }, {});
+    await tools.get("getTransparent")!.handler({ id: "pix_1" }, {});
     expect(calls[0].url).toBe("https://api.whallet.org/v1/transparents/get?id=pix_1");
   });
 });
@@ -97,14 +96,14 @@ describe("getPixTransaction / listPixTransactions", () => {
   test("GET /pix/get?id=", async () => {
     const tools = collectTools(registerPixSendTools);
     const calls = stubFetch({ data: { id: "tran_1", status: "COMPLETE" } });
-    await tools.get("getPixTransaction")!.handler({ apiKey: KEY, id: "tran_1" }, {});
+    await tools.get("getPixTransaction")!.handler({ id: "tran_1" }, {});
     expect(calls[0].url).toBe("https://api.whallet.org/v1/pix/get?id=tran_1");
   });
 
   test("GET /pix/list paginates and points at the next page", async () => {
     const tools = collectTools(registerPixSendTools);
     const calls = stubFetch({ data: [{ id: "tran_1", status: "COMPLETE" }], pagination: { hasMore: true, next: "tran_1" } });
-    const result = await tools.get("listPixTransactions")!.handler({ apiKey: KEY, limit: 1, startDate: "2026-12-01" }, {});
+    const result = await tools.get("listPixTransactions")!.handler({ limit: 1, startDate: "2026-12-01" }, {});
     expect(calls[0].url).toBe("https://api.whallet.org/v1/pix/list?limit=1&startDate=2026-12-01");
     expect(result.content[0].text).toContain('after="tran_1"');
   });
@@ -115,7 +114,7 @@ describe("createCoupon", () => {
     const tools = collectTools(registerCouponTools);
     const calls = stubFetch({ data: { id: "coup_1", status: "ACTIVE" } });
     await tools.get("createCoupon")!.handler(
-      { apiKey: KEY, code: "TEST10", discountKind: "PERCENTAGE", discount: 10 },
+      { code: "TEST10", discountKind: "PERCENTAGE", discount: 10 },
       {}
     );
     expect(JSON.parse(String(calls[0].init.body))).toMatchObject({ maxRedeems: -1 });
@@ -125,7 +124,7 @@ describe("createCoupon", () => {
     const tools = collectTools(registerCouponTools);
     const calls = stubFetch({ data: { id: "coup_2", status: "ACTIVE" } });
     await tools.get("createCoupon")!.handler(
-      { apiKey: KEY, code: "TEST10", discountKind: "PERCENTAGE", discount: 10, maxRedeems: 50 },
+      { code: "TEST10", discountKind: "PERCENTAGE", discount: 10, maxRedeems: 50 },
       {}
     );
     expect(JSON.parse(String(calls[0].init.body))).toMatchObject({ maxRedeems: 50 });
@@ -136,7 +135,7 @@ describe("toggleCoupon", () => {
   test("POST /coupons/toggle with id in the body", async () => {
     const tools = collectTools(registerCouponTools);
     const calls = stubFetch({ data: { id: "coup_1", status: "DISABLED" } });
-    await tools.get("toggleCoupon")!.handler({ apiKey: KEY, id: "coup_1" }, {});
+    await tools.get("toggleCoupon")!.handler({ id: "coup_1" }, {});
     expect(calls[0].url).toBe("https://api.whallet.org/v1/coupons/toggle");
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ id: "coup_1" });
   });

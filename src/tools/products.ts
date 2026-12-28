@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { makeWhalletRequest } from "../http/api.js";
-import { apiKeyParam, buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
+import { buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
 
 const cycleEnum = z.enum(["WEEKLY", "MONTHLY", "QUARTERLY", "SEMIANNUALLY", "ANNUALLY"]);
 
@@ -9,7 +9,6 @@ export function registerProductTools(server: ToolRegistrar) {
     "createProduct",
     "Cria produto para usar em checkouts, links de pagamento ou assinaturas.",
     {
-      apiKey: apiKeyParam(),
       externalId: z.string(),
       name: z.string(),
       price: z.number().int().min(1).describe("Preço em centavos."),
@@ -43,7 +42,6 @@ export function registerProductTools(server: ToolRegistrar) {
 
         const res = await makeWhalletRequest<any>({
           path: "/products/create",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: JSON.stringify(body),
@@ -62,7 +60,6 @@ export function registerProductTools(server: ToolRegistrar) {
     "listProducts",
     "Lista produtos.",
     {
-      apiKey: apiKeyParam(),
       after: z.string().optional(),
       before: z.string().optional(),
       limit: z.number().min(1).max(100).optional(),
@@ -92,7 +89,6 @@ export function registerProductTools(server: ToolRegistrar) {
             startDate: p.startDate,
             endDate: p.endDate,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -110,7 +106,6 @@ export function registerProductTools(server: ToolRegistrar) {
     "getProduct",
     "Busca produto por id, name ou externalId.",
     {
-      apiKey: apiKeyParam(),
       id: z.string().optional(),
       name: z.string().optional(),
       externalId: z.string().optional(),
@@ -120,7 +115,6 @@ export function registerProductTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/products/get${buildQuery({ id: p.id, name: p.name, externalId: p.externalId })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -135,7 +129,6 @@ export function registerProductTools(server: ToolRegistrar) {
     "deleteProduct",
     "Remove produto.",
     {
-      apiKey: apiKeyParam(),
       id: z.string(),
     },
     async (params, extra) => {
@@ -143,7 +136,6 @@ export function registerProductTools(server: ToolRegistrar) {
       try {
         const res = await makeWhalletRequest<any>({
           path: `/products/delete${buildQuery({ id: p.id })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "POST",
           body: "{}",

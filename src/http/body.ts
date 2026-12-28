@@ -19,26 +19,30 @@ async function readText(request: Request, maxBytes: number): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+type Parser = (context: { request: Request }) => Promise<unknown>;
+
 /**
  * Parser do Elysia para JSON e formulário. Devolve null quando não há corpo ou o tipo é outro:
  * undefined faria o Elysia tentar o parser padrão dele, sem o limite de tamanho.
  */
-export async function parseBody({ request }: { request: Request }): Promise<unknown> {
-  const type = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+export function bodyParser(maxBytes: number): Parser {
+  return async ({ request }) => {
+    const type = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
 
-  if (type === "application/json") {
-    const text = await readText(request, MAX_BODY_BYTES);
-    if (!text) return null;
-    try {
-      return JSON.parse(text);
-    } catch {
-      throw new InvalidJsonError();
+    if (type === "application/json") {
+      const text = await readText(request, maxBytes);
+      if (!text) return null;
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new InvalidJsonError();
+      }
     }
-  }
 
-  if (type === "application/x-www-form-urlencoded") {
-    return Object.fromEntries(new URLSearchParams(await readText(request, MAX_BODY_BYTES)));
-  }
+    if (type === "application/x-www-form-urlencoded") {
+      return Object.fromEntries(new URLSearchParams(await readText(request, maxBytes)));
+    }
 
-  return null;
+    return null;
+  };
 }

@@ -1,20 +1,16 @@
 import { z } from "zod";
 import { makeWhalletRequest } from "../http/api.js";
-import { apiKeyParam, buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
+import { buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
 
 export function registerStoreTools(server: ToolRegistrar) {
   server.tool(
     "getStore",
     "Detalhes da própria loja e saldo (não aceita parâmetros; usa a loja da chave de API).",
-    {
-      apiKey: apiKeyParam(),
-    },
-    async (params, extra) => {
-      const p = params as any;
+    {},
+    async (_params, extra) => {
       try {
         const res = await makeWhalletRequest<any>({
           path: "/stores/get",
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });
@@ -29,7 +25,6 @@ export function registerStoreTools(server: ToolRegistrar) {
     "listStores",
     "Lista lojas visíveis para a chave de API.",
     {
-      apiKey: apiKeyParam(),
       after: z.string().optional(),
       before: z.string().optional(),
       limit: z.number().min(1).max(100).optional(),
@@ -51,7 +46,6 @@ export function registerStoreTools(server: ToolRegistrar) {
             startDate: p.startDate,
             endDate: p.endDate,
           })}`,
-          apiKey: p.apiKey,
           sessionId: extra.sessionId,
           method: "GET",
         });

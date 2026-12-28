@@ -1,20 +1,26 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { restoreFetch, stubFetch, stubFetchSequence } from "./helpers/fetch-stub.js";
+import { clearSessionApiKey, setSessionApiKey } from "../../src/context.js";
 import { fetchWhallet, makeWhalletRequest } from "../../src/http/api.js";
 
 const KEY = "whk_test_secret_123";
-afterEach(() => restoreFetch());
+const sessionId = "sess_api";
+beforeEach(() => setSessionApiKey(sessionId, KEY));
+afterEach(() => {
+  clearSessionApiKey(sessionId);
+  restoreFetch();
+});
 
 describe("makeWhalletRequest", () => {
   test("uses the /v1 base", async () => {
     const calls = stubFetch({ ok: true });
-    await makeWhalletRequest({ path: "/customers/list", apiKey: KEY, method: "GET" });
+    await makeWhalletRequest({ path: "/customers/list", sessionId, method: "GET" });
     expect(calls[0].url).toBe("https://api.whallet.org/v1/customers/list");
   });
 
   test("injects Authorization Bearer", async () => {
     const calls = stubFetch({ ok: true });
-    await makeWhalletRequest({ path: "/x", apiKey: KEY, method: "GET" });
+    await makeWhalletRequest({ path: "/x", sessionId, method: "GET" });
     const headers = calls[0].init.headers as Record<string, string>;
     expect(headers.Authorization).toBe(`Bearer ${KEY}`);
   });
@@ -22,14 +28,34 @@ describe("makeWhalletRequest", () => {
   test("HTTP error becomes an Error with status and detail", async () => {
     stubFetch({ error: "insufficient funds" }, 400);
     await expect(
-      makeWhalletRequest({ path: "/x", apiKey: KEY, method: "GET" })
+      makeWhalletRequest({ path: "/x", sessionId, method: "GET" })
     ).rejects.toThrow("insufficient funds");
+  });
+
+  test("a body that is not the API contract never reaches the caller", async () => {
+    stubFetch("<html>Error at /srv/app/db.ts:42 password=hunter2</html>", 500);
+    const error = await makeWhalletRequest({ path: "/x", sessionId, method: "POST", body: "{}" }).catch((e: Error) => e);
+    expect((error as Error).message).toStartWith("HTTP 500");
+    expect((error as Error).message).not.toContain("hunter2");
+  });
+
+  test("does not follow redirects and has a timeout", async () => {
+    const calls = stubFetch({ ok: true });
+    await makeWhalletRequest({ path: "/x", sessionId, method: "GET" });
+    expect(calls[0].init.redirect).toBe("error");
+    expect(calls[0].init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  test("masks CPF, phone and secrets", async () => {
+    stubFetch({ data: { taxId: "52998224725", cellphone: "+5511999998888", secret: "s3cr3t", pix: { type: "CPF", key: "52998224725" } } });
+    const { data } = await makeWhalletRequest<{ data: Record<string, unknown> }>({ path: "/x", sessionId, method: "GET" });
+    expect(data).toEqual({ taxId: "***.982.247-**", cellphone: "*****8888", secret: "[oculto]", pix: { type: "CPF", key: "***.982.247-**" } });
   });
 
   test("no key → required API key error", async () => {
     stubFetch({ ok: true });
     await expect(
-      makeWhalletRequest({ path: "/x", method: "GET" })
+      makeWhalletRequest({ path: "/x", sessionId: "sess_none", method: "GET" })
     ).rejects.toThrow(/API key é obrigatória/);
   });
 });
