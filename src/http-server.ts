@@ -58,9 +58,14 @@ const IDLE_TIMEOUT_SECONDS = 255;
 type Transport = WebStandardStreamableHTTPServerTransport;
 type SessionStore = ReturnType<typeof createSessionStore<Transport>>;
 
-/** Confere em segundo plano a chave que entrou com a API fora do ar. */
+const verifying = new Set<string>();
+
+/** Confere em segundo plano a chave que entrou com a API fora do ar. Se ela não voltou, o próximo pedido tenta de novo. */
 async function verifyLater(sessions: SessionStore, sessionId: string, apiKey: string): Promise<void> {
+  if (verifying.has(sessionId)) return;
+  verifying.add(sessionId);
   const keyCheck = await checkApiKey(apiKey);
+  verifying.delete(sessionId);
   if (keyCheck === "valid") sessions.markVerified(sessionId);
   if (keyCheck === "invalid") await sessions.close(sessionId);
 }
@@ -128,6 +133,7 @@ function mcpRoutes(sessions: SessionStore) {
       if (sessionId) {
         const transport = sessions.get(sessionId, principalId(principal));
         if (!transport) return unknownSession(principal);
+        if (!sessions.isVerified(sessionId)) void verifyLater(sessions, sessionId, principal.apiKey);
         return releaseWhenSent(request, await transport.handleRequest(request, { parsedBody }));
       }
 

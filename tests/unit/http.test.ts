@@ -147,6 +147,34 @@ describe("security", () => {
     }
   });
 
+  test("once the API is back, the next request verifies the session, or closes it if the key is bad", async () => {
+    const ping = { jsonrpc: "2.0", id: 9, method: "ping" };
+    const answers = [500, 200, 401];
+    const patched = globalThis.fetch;
+    const key = "whk_test_recovering_1";
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const ours = new Headers(init?.headers).get("authorization") === `Bearer ${key}` && String(input).startsWith(WHALLET_API_BASE);
+      return ours ? Response.json({}, { status: apiUp ? answers[good ? 1 : 2] : answers[0] }) : patched(input as RequestInfo, init);
+    }) as typeof globalThis.fetch;
+    let apiUp = false;
+    let good = true;
+    try {
+      for (good of [true, false]) {
+        apiUp = false;
+        const { headers } = await post({ Authorization: `Bearer ${key}` }, INITIALIZE);
+        const session = { Authorization: `Bearer ${key}`, "mcp-session-id": headers.get("mcp-session-id")! };
+        apiUp = true;
+        await (await post(session, ping)).text();
+        await Bun.sleep(50);
+        const res = await post(session, { ...ping, params: { _meta: { pad: "x".repeat(MAX_UNVERIFIED_BODY_BYTES) } } });
+        expect(res.status).toBe(good ? 200 : 404);
+        await res.body?.cancel();
+      }
+    } finally {
+      globalThis.fetch = patched;
+    }
+  });
+
   test("a large body on an expired session gets the 404 that makes the client reconnect", async () => {
     const res = await post({ Authorization: `Bearer ${KEY}`, "mcp-session-id": crypto.randomUUID() }, { pad: "x".repeat(200_000) });
     expect(res.status).toBe(404);
