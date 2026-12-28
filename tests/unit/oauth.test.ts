@@ -115,6 +115,9 @@ describe("dynamic client registration", () => {
     ["http://insecure.example/cb"],
     ["not a url"],
     ["javascript:alert(1)"],
+    ["ms-msdt:/id"],
+    ["search-ms:query=x"],
+    ["smb://evil/x"],
     ["data:text/html,hi"],
     ["https://user:pass@example.com/cb"],
     ["https://example.com/cb#frag"],
@@ -328,9 +331,29 @@ describe("authorization flow", () => {
     const first = await (await exchange(code, verifier)).json();
     const second = await (await refresh(first.refresh_token)).json();
     expect(await mcpStatus(second.access_token)).toBe(200);
-    expect((await refresh(first.refresh_token)).status).toBe(400);
-    expect(await mcpStatus(second.access_token)).toBe(401);
-    expect((await refresh(second.refresh_token)).status).toBe(400);
+    setSystemTime(new Date(Date.now() + 31_000));
+    try {
+      expect((await refresh(first.refresh_token)).status).toBe(400);
+      expect(await mcpStatus(second.access_token)).toBe(401);
+      expect((await refresh(second.refresh_token)).status).toBe(400);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("parallel refreshes with the same token get the same pair", async () => {
+    const { code, verifier } = await authorize(VICTIM_KEY);
+    const { refresh_token } = await (await exchange(code, verifier)).json();
+    const pairs = await Promise.all([1, 2, 3].map(async () => (await refresh(refresh_token)).json()));
+    expect(new Set(pairs.map((p) => p.access_token)).size).toBe(1);
+    expect(await mcpStatus(pairs[0].access_token)).toBe(200);
+  });
+
+  test.each(["=", "==", "!", " ", "\n"])("a code or token with %j appended is not the same credential again", async (junk) => {
+    const { code, verifier } = await authorize(VICTIM_KEY);
+    const tokens = await (await exchange(code, verifier)).json();
+    expect((await exchange(code + junk, verifier)).status).toBe(400);
+    expect((await refresh(tokens.refresh_token + junk)).status).toBe(400);
   });
 
   test("a refresh is refused to another client and when the API key was revoked", async () => {

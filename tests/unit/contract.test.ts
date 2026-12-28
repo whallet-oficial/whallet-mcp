@@ -118,9 +118,9 @@ describe("disputes", () => {
     globalThis.fetch = (async (url: unknown, init: RequestInit = {}) => {
       calls.push({ url: String(url), init });
       if (String(url).endsWith("/disputes/evidence")) {
-        return Response.json({ data: { id: "devi_1", uploadUrl: "https://files.example/upload?sig=1" } });
+        return Response.json({ data: { id: "devi_1", uploadUrl: "https://acc.r2.cloudflarestorage.com/upload?sig=1" } });
       }
-      if (String(url).startsWith("https://files.example")) return new Response(null, { status: 200 });
+      if (String(url).startsWith("https://acc.r2.cloudflarestorage.com")) return new Response(null, { status: 200 });
       return Response.json({ data: { id: "devi_1", status: "QUEUED" } });
     }) as typeof globalThis.fetch;
     try {
@@ -130,7 +130,7 @@ describe("disputes", () => {
       );
       expect(calls.map((c) => c.url)).toEqual([
         `${BASE}/disputes/evidence`,
-        "https://files.example/upload?sig=1",
+        "https://acc.r2.cloudflarestorage.com/upload?sig=1",
         `${BASE}/disputes/evidence/confirm`,
       ]);
       expect(body(calls[0])).toEqual({ disputeId: "dsp_1", fileName: "comprovante.pdf", contentType: "application/pdf", fileSize: content.length });

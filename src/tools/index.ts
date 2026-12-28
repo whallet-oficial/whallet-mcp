@@ -3,7 +3,7 @@ import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { principalId } from "../context.js";
 import { UserFacingError } from "../errors.js";
-import { stripInvisible } from "../redact.js";
+import { scrubText, stripInvisible } from "../redact.js";
 import { audit, safeArgs, sessionRef } from "../telemetry.js";
 import { resolveApiKey } from "../utils/api-key.js";
 import { registerBankStatementTools } from "./bank-statement.js";
@@ -153,7 +153,7 @@ export function registerAllTools(server: McpServer, { readOnly = false }: { read
           args: safeArgs(args),
           outcome: result.isError ? "error" : "ok",
           // Só a primeira linha: o pedido de confirmação mostra os argumentos nas seguintes.
-          error: result.isError ? content[0]?.text.split("\n")[0].slice(0, 200) : undefined,
+          error: result.isError ? scrubText(content[0]?.text.split("\n")[0] ?? "").slice(0, 200) : undefined,
           responseChars: content.reduce((sum, part) => sum + part.text.length, 0),
           ms: Math.round(performance.now() - started),
         });

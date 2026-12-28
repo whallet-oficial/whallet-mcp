@@ -89,11 +89,11 @@ O OAuth não guarda estado: client_id, authorization code e tokens são selados 
 
 ## Segurança
 
-- **Tokens**: OAuth 2.1 com PKCE S256. O access token dura 1 hora e só vale para este servidor (`resource`). O refresh token dura 30 dias, é trocado a cada uso, e reapresentar um já usado derruba a conexão. Tokens de outros serviços são recusados, nunca repassados.
+- **Tokens**: OAuth 2.1 com PKCE S256. O access token dura 1 hora e só vale para este servidor (`resource`). O refresh token dura 30 dias, é trocado a cada uso, e reapresentar um já usado (passados 30 segundos) derruba a conexão. Tokens de outros serviços são recusados, nunca repassados.
 - **Escopo**: na tela de conexão, o lojista escolhe entre só consultar (`mcp:read`) e acesso completo (`mcp`). Quem usa a chave no header pode mandar `X-MCP-Read-Only: 1`.
 - **Confirmação**: se o cliente suporta elicitation, a pergunta vai direto à pessoa. Se não, a primeira chamada só devolve um código de uso único, preso aos argumentos. Nesse caso quem mostra a pergunta é o assistente: o servidor não tem como provar que uma pessoa respondeu.
 - **Sessão**: presa à credencial que a abriu.
-- **Dados**: CPF, telefone e segredos saem mascarados.
+- **Dados**: CPF, telefone e segredos saem mascarados. Nome e e-mail de clientes não: é por eles que se encontra um cliente.
 - **Auditoria**: um JSON por evento no stderr (e no Axiom), com versão, commit e hash do catálogo. Os argumentos entram sem dados pessoais; das respostas ficam só o resultado e o tamanho.
 - **Catálogo**: `tests/unit/__snapshots__` guarda nomes, descrições e schemas. Mudou, o CI falha até alguém revisar e atualizar o snapshot.
 

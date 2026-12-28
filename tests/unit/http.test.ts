@@ -5,11 +5,12 @@ import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { WHALLET_API_BASE } from "../../src/config.js";
 import { createApp } from "../../src/http-server.js";
 import { onAudit, type AuditEvent } from "../../src/telemetry.js";
-import { MAX_BODY_BYTES } from "../../src/http/body.js";
+import { MAX_BODY_BYTES, MAX_UNVERIFIED_BODY_BYTES } from "../../src/http/body.js";
 import { TOOL_KINDS } from "../../src/tools/index.js";
 
 const KEY = "whk_test_http_123";
 const OTHER_KEY = "whk_test_other_123";
+const DOWN_KEY = "whk_test_down_123";
 const REFUSED_KEY = "whk_test_refused_123";
 const PIX = { amount: 500, pix: { type: "CPF", key: "52998224725" } };
 
@@ -19,6 +20,7 @@ const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   if (String(input).startsWith(WHALLET_API_BASE)) {
     if (new Headers(init?.headers).get("authorization") === `Bearer ${REFUSED_KEY}`) return Response.json({ code: "UNAUTHENTICATED" }, { status: 401 });
+    if (new Headers(init?.headers).get("authorization") === `Bearer ${DOWN_KEY}`) return new Response("", { status: 500 });
     apiCalls.push({ url: String(input), auth: new Headers(init?.headers).get("authorization") });
     return Response.json({ data: { id: "store_1", name: "Loja", balance: { available: 100 } }, success: true, error: null });
   }
@@ -116,6 +118,34 @@ describe("security", () => {
     await expect(connect({ Authorization: `Bearer ${REFUSED_KEY}` })).rejects.toThrow();
   });
 
+  test("with the API down, no key opens a session", async () => {
+    await expect(connect({ Authorization: `Bearer ${DOWN_KEY}` })).rejects.toThrow("unavailable");
+  });
+
+  test("before a session proves the key, the body limit is 64 KB", async () => {
+    const res = await post({ Authorization: `Bearer ${KEY}` }, { pad: "x".repeat(MAX_UNVERIFIED_BODY_BYTES) });
+    expect(res.status).toBe(413);
+  });
+
+  test("at most two large bodies are in memory at once, and the slots come back", async () => {
+    const client = await connect();
+    const send = () => post({ Authorization: `Bearer ${KEY}`, "mcp-session-id": client.sessionId }, { jsonrpc: "2.0", id: 9, method: "ping", params: { _meta: { pad: "x".repeat(3 * 1024 * 1024) } } });
+    const drain = async (res: Response) => (await res.text(), res.status);
+    const statuses = await Promise.all(Array.from({ length: 8 }, async () => drain(await send())));
+    expect(statuses.every((s) => s === 200 || s === 503)).toBe(true);
+    expect(statuses).toContain(200);
+    for (let i = 0; i < 4; i++) expect(await drain(await send())).toBe(200);
+    await client.close();
+  });
+
+  test("the confirmation shows hidden characters and what was cut", async () => {
+    const client = await connect();
+    const asked = await client.callTool({ name: "createPayout", arguments: { amount: 500, pix: { type: "EMAIL", key: `a\u200b@b.co${"x".repeat(2000)}` } } });
+    expect(textOf(asked)).toContain("\\u{200b}");
+    expect(textOf(asked)).toContain("caracteres não mostrados");
+    await client.close();
+  });
+
   test("without a credential the body is not even parsed", async () => {
     const res = await fetch(`${base}/mcp`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{nope" });
     expect(res.status).toBe(401);
@@ -154,7 +184,9 @@ describe("security", () => {
 
     expect((await client.callTool({ name: "createPayout", arguments: { ...PIX, confirmationToken } })).isError).toBeFalsy();
     expect(apiCalls).toHaveLength(1);
-    expect((await client.callTool({ name: "createPayout", arguments: { ...PIX, confirmationToken } })).isError).toBe(true);
+    for (const junk of ["", "=", "==", "!", " ", "\n"]) {
+      expect((await client.callTool({ name: "createPayout", arguments: { ...PIX, confirmationToken: confirmationToken + junk } })).isError).toBe(true);
+    }
     expect(apiCalls).toHaveLength(1);
     await client.close();
   });
@@ -222,11 +254,12 @@ describe("HTTP edges", () => {
   });
 
   test("body over the limit → 413, even without Content-Length", async () => {
+    const client = await connect();
     const chunk = new Uint8Array(1024 * 1024).fill(32);
     const chunks = MAX_BODY_BYTES / chunk.byteLength + 1;
     const res = await fetch(`${base}/mcp`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json", "mcp-session-id": client.sessionId },
       body: new ReadableStream({
         start(controller) {
           for (let i = 0; i < chunks; i++) controller.enqueue(chunk);

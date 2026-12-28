@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers";
 import { RESOURCE_URL } from "../config.js";
 import type { Principal } from "../context.js";
 import { open, seal } from "./crypto.js";
@@ -184,17 +185,29 @@ export function peekRefreshToken(token: string): string | undefined {
   return openToken("refresh", token)?.k;
 }
 
+/**
+ * Quando o access token vence no meio de chamadas paralelas, o cliente renova várias vezes com o
+ * mesmo refresh token. Nessa janela a resposta é o mesmo par; só depois dela a repetição é roubo.
+ */
+const ROTATION_GRACE_MS = 30_000;
+const recentRotations = new Map<string, { tokens: TokenPair; until: number }>();
+
 /** Troca o refresh token por um par novo. Já usado: alguém tem uma cópia, então a família toda cai. */
 export function rotateRefreshToken(token: string, clientId: string): TokenPair | undefined {
   const data = openToken("refresh", token);
   if (!data || data.c !== sha256(clientId)) return undefined;
   const hash = sha256(token);
+  const recent = recentRotations.get(hash);
+  if (recent && recent.until > Date.now()) return recent.tokens;
   if (usedRefreshTokens.has(hash)) {
     revokeFamily(data.f);
     return undefined;
   }
   usedRefreshTokens.add(hash, data.exp);
-  return issueTokens(clientId, data.k, data.s, data.f);
+  const tokens = issueTokens(clientId, data.k, data.s, data.f);
+  recentRotations.set(hash, { tokens, until: Date.now() + ROTATION_GRACE_MS });
+  setTimeout(() => recentRotations.delete(hash), ROTATION_GRACE_MS).unref();
+  return tokens;
 }
 
 /** Derruba a autorização inteira: o access e o refresh token de uma mesma conexão caem juntos. */

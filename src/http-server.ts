@@ -10,7 +10,16 @@ import { BIND_HOST, SERVER_VERSION } from "./config.js";
 import { principalId, setSessionApiKey, type Principal } from "./context.js";
 import { checkApiKey } from "./http/api.js";
 import { apiKeyAuth, authorizeRequest, unauthorized } from "./http/auth.js";
-import { BodyTooLargeError, bodyParser, InvalidJsonError, MAX_BODY_BYTES } from "./http/body.js";
+import {
+  BodyTimeoutError,
+  BodyTooLargeError,
+  bodyParser,
+  InvalidJsonError,
+  MAX_BODY_BYTES,
+  MAX_UNVERIFIED_BODY_BYTES,
+  releaseWhenSent,
+  ServerBusyError,
+} from "./http/body.js";
 import { jsonRpcError } from "./http/json-rpc.js";
 import { createSessionStore } from "./http/sessions.js";
 import { preflight } from "./http/origin.js";
@@ -66,9 +75,12 @@ async function openSession(sessions: SessionStore, principal: Principal): Promis
   return transport;
 }
 
+/** O SDK recusa lotes maiores que este. */
+const MAX_AUDITED_BATCH = 100;
+
 /** O pedido como chegou, antes da validação: a chamada recusada pelo schema também fica registrada. */
 function auditRequest(body: unknown, principal: Principal, sessionId: string | null): void {
-  for (const message of (Array.isArray(body) ? body : [body]).slice(0, 20)) {
+  for (const message of (Array.isArray(body) ? body : [body]).slice(0, MAX_AUDITED_BATCH)) {
     if (message?.method !== "tools/call") continue;
     audit("tool.request", {
       tool: String(message.params?.name).slice(0, 64),
@@ -79,7 +91,8 @@ function auditRequest(body: unknown, principal: Principal, sessionId: string | n
   }
 }
 
-const parseMcpBody = bodyParser(MAX_BODY_BYTES);
+const parseVerified = bodyParser(MAX_BODY_BYTES);
+const parseUnverified = bodyParser(MAX_UNVERIFIED_BODY_BYTES);
 
 function mcpRoutes(sessions: SessionStore) {
   const handleSessionRequest = ({ request, principal }: { request: Request; principal: Principal }) => {
@@ -103,21 +116,32 @@ function mcpRoutes(sessions: SessionStore) {
       if (sessionId) {
         const transport = sessions.get(sessionId, principalId(principal));
         if (!transport) return unknownSession();
-        return transport.handleRequest(request, { parsedBody });
+        return releaseWhenSent(request, await transport.handleRequest(request, { parsedBody }));
       }
 
       if (!isInitializeRequest(parsedBody)) {
         return jsonRpcError(400, -32000, "Bad Request: No valid session ID provided");
       }
-      // Sem isto, uma chave inventada abriria sessões. API fora do ar não impede: cada ferramenta valida de novo.
-      if ((await checkApiKey(principal.apiKey, true)) === "invalid") {
+      // Só chave confirmada abre sessão: senão, com a API fora do ar, chaves inventadas tomariam o lugar das reais.
+      const keyCheck = await checkApiKey(principal.apiKey);
+      if (keyCheck === "invalid") {
         return unauthorized("Unauthorized: the API key was refused by Whallet.", "key_refused", true);
+      }
+      if (keyCheck === "unavailable") {
+        return jsonRpcError(503, -32000, "Whallet API is unavailable, try again shortly", { "Retry-After": "10" });
       }
       const transport = await openSession(sessions, principal);
       return transport.handleRequest(request, { parsedBody });
     }, {
       // O parser roda antes da autenticação: sem credencial, o corpo nem é lido.
-      parse: (context) => (authorizeRequest(context.request) instanceof Response ? null : parseMcpBody(context)),
+      // Uma sessão aberta prova que a chave vale; antes disso o limite é o de um initialize.
+      parse: (context) => {
+        const principal = authorizeRequest(context.request);
+        if (principal instanceof Response) return null;
+        const sessionId = context.request.headers.get("mcp-session-id");
+        const verified = sessionId !== null && sessions.get(sessionId, principalId(principal)) !== undefined;
+        return (verified ? parseVerified : parseUnverified)(context);
+      },
     })
     .get("/mcp", handleSessionRequest)
     .delete("/mcp", handleSessionRequest);
@@ -135,6 +159,10 @@ export function createApp() {
       // O Elysia embrulha o que o parser lança num ParseError.
       const cause = error instanceof Error && error.cause ? error.cause : error;
       if (cause instanceof BodyTooLargeError) return jsonRpcError(413, -32600, "Request too large");
+      if (cause instanceof BodyTimeoutError) return jsonRpcError(408, -32600, "Request body timed out");
+      if (cause instanceof ServerBusyError) {
+        return jsonRpcError(503, -32000, "Too many large requests, try again shortly", { "Retry-After": "10" });
+      }
       if (cause instanceof InvalidJsonError || code === "PARSE") {
         return jsonRpcError(400, -32700, "Parse error: invalid JSON");
       }

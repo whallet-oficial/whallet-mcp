@@ -6,10 +6,11 @@ import { z } from "zod";
 import { UserFacingError } from "../errors.js";
 import { open, seal } from "../oauth/crypto.js";
 import { memory } from "../oauth/store.js";
-import { stripInvisible } from "../redact.js";
+import { revealInvisible } from "../redact.js";
 import { resolveApiKey } from "../utils/api-key.js";
 
 const TTL_MS = 5 * 60 * 1000;
+const MAX_SHOWN_VALUE = 1000;
 const used = memory();
 
 export const confirmationParam = {
@@ -37,7 +38,10 @@ function describe(name: string, args: Record<string, unknown>): string {
   const lines = Object.entries(args).map(([field, value]) => {
     if (field === "secret") return `- ${field}: [oculto]`;
     if (field === "contentBase64") return `- ${field}: (arquivo)`;
-    return `- ${field}: ${stripInvisible(JSON.stringify(value)).slice(0, 500)}`;
+    const text = revealInvisible(JSON.stringify(value));
+    // O corte aparece: ninguém aprova sem saber que havia mais.
+    const hidden = text.length - MAX_SHOWN_VALUE;
+    return `- ${field}: ${hidden > 0 ? `${text.slice(0, MAX_SHOWN_VALUE)}… (+${hidden} caracteres não mostrados)` : text}`;
   });
   return [`${name}`, ...lines].join("\n");
 }

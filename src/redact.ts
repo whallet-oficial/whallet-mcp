@@ -1,5 +1,10 @@
 const SECRET_FIELDS = new Set(["secret", "webhookSecret", "apiKey", "password", "token", "accessToken"]);
+const TAX_ID_FIELDS = new Set(["taxId", "tax_id", "cpf", "document"]);
+const PHONE_FIELDS = new Set(["cellphone", "phone", "phoneNumber", "mobile"]);
+const PIX_KEY_FIELDS = new Set(["key", "pixKey"]);
+
 const API_KEY = /whk_[\w-]{8,}/g;
+const FORMATTED_CPF = /\d{3}\.\d{3}\.(\d{3})-\d{2}/g;
 
 function maskTaxId(value: string): string {
   const digits = value.replace(/\D/g, "");
@@ -13,18 +18,23 @@ function maskPhone(value: string): string {
 
 function redactField(name: string, value: unknown, parent: Record<string, unknown>): unknown {
   if (SECRET_FIELDS.has(name) && value) return "[oculto]";
-  if (typeof value === "string") {
-    if (name === "taxId") return maskTaxId(value);
-    if (name === "cellphone" || name === "phone") return maskPhone(value);
-    if (name === "key" && parent.type === "CPF") return maskTaxId(value);
-    if (name === "key" && parent.type === "PHONE") return maskPhone(value);
+  if (typeof value === "string" || typeof value === "number") {
+    const pixType = PIX_KEY_FIELDS.has(name) ? (parent.type ?? parent.keyType) : undefined;
+    // Como número, o CPF perde o zero à esquerda.
+    if (TAX_ID_FIELDS.has(name) || pixType === "CPF") return maskTaxId(typeof value === "number" ? String(value).padStart(11, "0") : value);
+    if (PHONE_FIELDS.has(name) || pixType === "PHONE") return maskPhone(String(value));
   }
   return redact(value);
 }
 
-/** Tira segredos e mascara CPF e telefone do que a API devolve, antes de chegar ao modelo. */
+/**
+ * Tira segredos e mascara CPF e telefone do que a API devolve, antes de chegar ao modelo. Nome e
+ * e-mail ficam: é por eles que o lojista encontra um cliente.
+ */
 export function redact(value: unknown): unknown {
-  if (typeof value === "string") return value.replace(API_KEY, "whk_[oculto]");
+  if (typeof value === "string") {
+    return value.replace(API_KEY, "whk_[oculto]").replace(FORMATTED_CPF, (cpf) => maskTaxId(cpf));
+  }
   if (Array.isArray(value)) return value.map(redact);
   if (typeof value === "object" && value !== null) {
     const source = value as Record<string, unknown>;
@@ -33,16 +43,26 @@ export function redact(value: unknown): unknown {
   return value;
 }
 
-function isInvisible(char: string): boolean {
-  if (char === "\n" || char === "\t") return false;
-  const code = char.codePointAt(0) ?? 0;
-  const control = code < 0x20 || (code >= 0x7f && code < 0xa0);
-  const bidi = (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
-  const tag = code >= 0xe0000 && code <= 0xe007f;
-  return control || bidi || tag;
+/** Para mensagem de erro e log, onde nenhum dado pessoal faz falta. */
+export function scrubText(text: string): string {
+  return String(redact(text))
+    .replace(/[^\s"'<>()]+@[^\s"'<>()]+/g, "[e-mail]")
+    .replace(/\bBearer\s+\S+/gi, "Bearer [oculto]")
+    .replace(/\b(?:sk|pk|rk|ghp|gho|xox[a-z]|mcp_at|mcp_rt)[_-][\w-]{6,}/g, "[oculto]")
+    .replace(/\+?\d{10,14}\b/g, "[número]");
 }
 
-/** Tira o que o usuário não vê mas o modelo lê: controles, inversão de direção e tags Unicode. */
+function isInvisible(char: string): boolean {
+  if (char === "\n" || char === "\t") return false;
+  return /^[\p{Cc}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]$/u.test(char);
+}
+
+/** Tira o que o usuário não vê mas o modelo lê: controles, largura zero, inversão de direção e tags. */
 export function stripInvisible(text: string): string {
   return Array.from(text).filter((char) => !isInvisible(char)).join("");
+}
+
+/** Na confirmação o valor vai como é: o que não se vê aparece como código, em vez de sumir. */
+export function revealInvisible(text: string): string {
+  return Array.from(text, (char) => (isInvisible(char) ? `\\u{${char.codePointAt(0)?.toString(16)}}` : char)).join("");
 }

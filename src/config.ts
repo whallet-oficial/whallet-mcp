@@ -26,6 +26,9 @@ function apiBase(): string {
 /** Sobrescrevível para apontar o servidor a uma API local (ex.: http://localhost:3001/v1). */
 export const WHALLET_API_BASE = apiBase();
 
+/** Onde a API guarda as evidências de disputa (Cloudflare R2). */
+export const UPLOAD_HOST_SUFFIX = ".r2.cloudflarestorage.com";
+
 /** Sem MCP_HOST, só a própria máquina alcança o servidor. A imagem Docker define 0.0.0.0. */
 export const BIND_HOST = process.env.MCP_HOST ?? "127.0.0.1";
 

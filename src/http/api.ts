@@ -1,6 +1,6 @@
 import { WHALLET_API_BASE, USER_AGENT } from "../config.js";
 import { UserFacingError } from "../errors.js";
-import { redact } from "../redact.js";
+import { redact, scrubText } from "../redact.js";
 import { resolveApiKey } from "../utils/api-key.js";
 
 function normalizePath(path: string): string {
@@ -11,7 +11,7 @@ function normalizePath(path: string): string {
 function buildErrorMessage(status: number, bodyText: string): string {
   try {
     const parsed = JSON.parse(bodyText) as { error?: unknown };
-    if (typeof parsed?.error === "string") return `HTTP ${status}: ${String(redact(parsed.error)).slice(0, 500)}`;
+    if (typeof parsed?.error === "string") return `HTTP ${status}: ${scrubText(parsed.error).slice(0, 500)}`;
   } catch {
     // corpo que não é JSON
   }

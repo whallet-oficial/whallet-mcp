@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { INSTRUCTIONS } from "../../src/server.js";
 import { listCatalog } from "../../src/tools/catalog.js";
 import { needsConfirmation, TOOL_KINDS } from "../../src/tools/index.js";
 
@@ -7,6 +8,10 @@ describe("tool catalog", () => {
   // Revisada, atualize com `bun test tests/unit/catalog.test.ts -u`.
   test("matches the reviewed snapshot", async () => {
     expect(await listCatalog()).toMatchSnapshot();
+  });
+
+  test("the server instructions match the reviewed snapshot", () => {
+    expect(INSTRUCTIONS).toMatchSnapshot();
   });
 
   test("every input is closed and none takes an API key", async () => {

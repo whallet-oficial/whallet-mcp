@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isLoopback, WHALLET_API_BASE } from "../config.js";
+import { isLoopback, UPLOAD_HOST_SUFFIX, WHALLET_API_BASE } from "../config.js";
 import { UserFacingError } from "../errors.js";
 import { makeWhalletRequest } from "../http/api.js";
 import { buildQuery, paginationHint, toolError, type ToolRegistrar } from "./shared.js";
@@ -15,15 +15,12 @@ const EXTENSIONS: Record<string, string[]> = {
 
 const UPLOAD_TIMEOUT_MS = 120_000;
 
-/** O arquivo só sobe para um host público por HTTPS; com a API na própria máquina, também para ela. */
+/** O arquivo só sobe para o storage da Whallet; com a API na própria máquina, também para ela. */
 function uploadTarget(raw: unknown): string {
   const url = URL.canParse(String(raw)) ? new URL(String(raw)) : undefined;
   if (url && isLoopback(url.hostname) && isLoopback(new URL(WHALLET_API_BASE).hostname)) return url.href;
-  const isIp = !url || url.hostname.startsWith("[") || /^[\d.]+$/.test(url.hostname);
-  const isInternal = !url?.hostname.includes(".") || /\.(local|internal|localhost)\.?$/.test(url.hostname);
-  if (!url || url.protocol !== "https:" || isIp || isInternal) {
-    throw new UserFacingError("A API devolveu um endereço de upload inválido; nada foi enviado.");
-  }
+  const trusted = url?.protocol === "https:" && !url.port && !url.username && !url.password && url.hostname.endsWith(UPLOAD_HOST_SUFFIX);
+  if (!url || !trusted) throw new UserFacingError("A API devolveu um endereço de upload inválido; nada foi enviado.");
   return url.href;
 }
 

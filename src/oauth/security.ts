@@ -129,14 +129,19 @@ export const MAX_REDIRECT_URIS_TOTAL_LENGTH = 2048;
 const MAX_CLIENT_NAME_LENGTH = 100;
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const FORBIDDEN_SCHEMES = new Set([
-  "javascript:", "data:", "file:", "vbscript:", "blob:", "about:", "ftp:", "ws:", "wss:",
+/** Apps que registram um esquema curto. Os outros usam o formato da RFC 8252 (com.empresa.app:). */
+const APP_SCHEMES = new Set([
+  "cursor:", "vscode:", "vscode-insiders:", "windsurf:", "claude:", "zed:", "kiro:", "goose:", "raycast:", "warp:", "jetbrains:", "chatgpt:",
 ]);
+
+function isAppScheme(protocol: string): boolean {
+  return APP_SCHEMES.has(protocol) || /^[a-z][a-z0-9-]*\.[a-z0-9.-]+:$/.test(protocol);
+}
 
 /**
  * https anywhere; http only on loopback (native apps, RFC 8252 §7.3);
- * private-use schemes for native apps (cursor://, vscode://) except the ones a
- * browser would execute or read locally. Returns the error, or null when valid.
+ * private-use schemes only for known apps and reverse-domain names (RFC 8252 §7.1):
+ * Windows runs some of the others (ms-msdt:, search-ms:). Returns the error, or null when valid.
  */
 export function redirectUriError(raw: unknown): string | null {
   if (typeof raw !== "string" || !raw || raw.length > MAX_REDIRECT_URI_LENGTH) {
@@ -157,7 +162,7 @@ export function redirectUriError(raw: unknown): string | null {
   if (url.protocol === "http:") {
     return LOOPBACK_HOSTS.has(url.hostname) ? null : "http redirect_uri is only allowed for loopback";
   }
-  if (FORBIDDEN_SCHEMES.has(url.protocol)) return `redirect_uri scheme not allowed: ${url.protocol}`;
+  if (!isAppScheme(url.protocol)) return `redirect_uri scheme not allowed: ${url.protocol}`;
   return null;
 }
 

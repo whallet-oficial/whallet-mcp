@@ -36,6 +36,8 @@ export function seal(purpose: string, payload: unknown): string {
 export function open<T>(purpose: string, sealed: string): T | undefined {
   try {
     const data = Buffer.from(sealed, "base64url");
+    // Decodificar base64url ignora lixo ("=", "!", espaço): sem isto, um token usado "mudaria" de hash.
+    if (data.toString("base64url") !== sealed) return undefined;
     if (data.length <= IV_LEN + TAG_LEN) return undefined;
     const decipher = createDecipheriv(ALGORITHM, key, data.subarray(0, IV_LEN));
     decipher.setAAD(Buffer.from(purpose));
