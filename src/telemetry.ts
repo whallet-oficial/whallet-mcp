@@ -20,8 +20,8 @@ export function onAudit(listener: (event: AuditEvent) => void): () => void {
 
 const WINDOW_MS = 60_000;
 const MAX_ANONYMOUS_PER_WINDOW = 120;
-/** Eventos que qualquer um provoca sem credencial. Sem teto, encheriam o log e a cota do Axiom. */
-const ANONYMOUS = new Set(["auth.denied", "oauth.register", "oauth.authorize", "oauth.token"]);
+/** Eventos que qualquer um provoca sem uma credencial válida. Sem teto, encheriam o log e a cota do Axiom. */
+const ANONYMOUS = new Set(["auth.denied", "oauth.register", "oauth.authorize", "oauth.token", "session.unknown"]);
 const windows = new Map<string, { start: number; count: number }>();
 
 /** true: descarta. A janela seguinte registra quantos caíram. */

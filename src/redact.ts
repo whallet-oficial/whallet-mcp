@@ -1,3 +1,5 @@
+import { isIPv6 } from "node:net";
+
 const SECRET_FIELDS = new Set(["secret", "webhookSecret", "apiKey", "api_key", "password", "token", "accessToken", "access_token"]);
 const TAX_ID_FIELDS = new Set(["taxId", "tax_id", "cpf", "document"]);
 const PHONE_FIELDS = new Set(["cellphone", "phone", "phoneNumber", "mobile"]);
@@ -53,10 +55,20 @@ export function scrubText(text: string): string {
 }
 
 /** Só a rede (/24 no IPv4, /48 no IPv6): basta para ver um ataque e não aponta uma pessoa. */
-export function maskIp(ip: string): string {
-  const v4 = /(\d+\.\d+\.\d+)\.\d+$/.exec(ip);
-  if (v4) return `${v4[1]}.0/24`;
-  return ip.includes(":") ? `${ip.split(":").slice(0, 3).join(":")}::/48` : ip;
+export function maskIp(raw: string): string {
+  const v4 = /\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.exec(raw)?.[0];
+  if (v4) return `${v4.split(".").slice(0, 3).join(".")}.0/24`;
+  const ip = raw.replace(/^\[|\].*$/g, "");
+  if (!isIPv6(ip)) return "unknown";
+  // Os três primeiros grupos, contando como zero os que "::" abrevia.
+  const [head = "", tail] = ip.split("::");
+  const groups = head ? head.split(":") : [];
+  if (tail !== undefined) {
+    const last = tail ? tail.split(":") : [];
+    while (groups.length + last.length < 8) groups.push("0");
+    groups.push(...last);
+  }
+  return `${groups.slice(0, 3).join(":")}::/48`;
 }
 
 function isInvisible(char: string): boolean {

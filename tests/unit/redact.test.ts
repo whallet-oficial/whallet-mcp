@@ -24,6 +24,6 @@ test("stripInvisible removes what a person cannot see and keeps accents and line
   expect(stripInvisible("a\u200b\ufeff\u200f\u2028\u00ad\u202e\u{e0041}\u{e0101}\u0007ção\n")).toBe("ação\n");
 });
 
-test.each([["203.0.113.77", "203.0.113.0/24"], ["::ffff:203.0.113.77", "203.0.113.0/24"], ["2001:db8:1:2::9", "2001:db8:1::/48"]])("maskIp %s", (ip, masked) => {
+test.each([["203.0.113.77", "203.0.113.0/24"], ["::ffff:203.0.113.77", "203.0.113.0/24"], ["2001:db8:1:2::9", "2001:db8:1::/48"], ["203.0.113.77:5678", "203.0.113.0/24"], ["fe80::1", "fe80:0:0::/48"], ["[2001:db8::1]:443", "2001:db8:0::/48"], ["::1", "0:0:0::/48"], ["lixo", "unknown"]])("maskIp %s", (ip, masked) => {
   expect(maskIp(ip)).toBe(masked);
 });
