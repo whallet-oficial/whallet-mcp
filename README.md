@@ -6,7 +6,7 @@ Cada chamada usa a sua chave de API (`whk_...`). Com uma chave `whk_test_` (Modo
 
 ## Servidor remoto (recomendado)
 
-URL: `https://mcp.whallet.org/mcp` (Streamable HTTP).
+URL: `https://mcp.whallet.org` (Streamable HTTP). `https://mcp.whallet.org/mcp` também funciona.
 
 Clientes com OAuth (Claude, ChatGPT, Cursor) abrem uma página da Whallet onde você cola a chave de API; o cliente recebe um token que só funciona neste servidor. Clientes sem OAuth mandam a chave direto no header:
 
@@ -14,7 +14,7 @@ Clientes com OAuth (Claude, ChatGPT, Cursor) abrem uma página da Whallet onde v
 {
   "mcpServers": {
     "whallet": {
-      "url": "https://mcp.whallet.org/mcp",
+      "url": "https://mcp.whallet.org",
       "headers": { "Authorization": "Bearer whk_..." }
     }
   }

@@ -52,6 +52,14 @@ export const PUBLIC_BASE_URL = (process.env.MCP_PUBLIC_URL ?? "https://mcp.whall
 /** O recurso que os tokens OAuth autorizam (RFC 8707). */
 export const RESOURCE_URL = `${PUBLIC_BASE_URL}/mcp`;
 
+/** O MCP atende na raiz e em /mcp, com as mesmas regras. São o mesmo recurso: um token vale nos dois. */
+export const MCP_PATHS = ["/", "/mcp"] as const;
+
+/** RFC 9728: cada endereço tem a sua descrição, e o cliente confere se ela cita o endereço que ele usou. */
+export function resourceMetadataPath(path: string): string {
+  return `/.well-known/oauth-protected-resource${path.replace(/\/$/, "")}`;
+}
+
 /** Origens de navegador aceitas no /mcp além da própria, separadas por vírgula. */
 export const ALLOWED_ORIGINS = new Set(
   (process.env.MCP_ALLOWED_ORIGINS ?? "").split(",").map((origin) => origin.trim()).filter(Boolean),

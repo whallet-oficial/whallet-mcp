@@ -98,15 +98,17 @@ describe("metadata", () => {
     expect(as.authorization_endpoint).toBe(`${PUBLIC_BASE_URL}/authorize`);
     expect(as.registration_endpoint).toBe(`${PUBLIC_BASE_URL}/register`);
 
-    const pr = await (await fetch(`${base}/.well-known/oauth-protected-resource`, { headers })).json();
-    expect(pr.resource).toBe(`${PUBLIC_BASE_URL}/mcp`);
-    expect(pr.authorization_servers).toEqual([PUBLIC_BASE_URL]);
+    for (const path of ["", "/mcp"]) {
+      const pr = await (await fetch(`${base}/.well-known/oauth-protected-resource${path}`, { headers })).json();
+      expect(pr.resource).toBe(`${PUBLIC_BASE_URL}${path}`);
+      expect(pr.authorization_servers).toEqual([PUBLIC_BASE_URL]);
+    }
   });
 
   test("401 from /mcp points at the fixed resource metadata URL", async () => {
     const res = await fetch(`${base}/mcp`, { headers: { "X-Forwarded-Host": "evil.example" } });
     expect(res.status).toBe(401);
-    expect(res.headers.get("www-authenticate")).toContain(`${PUBLIC_BASE_URL}/.well-known/oauth-protected-resource`);
+    expect(res.headers.get("www-authenticate")).toContain(`${PUBLIC_BASE_URL}/.well-known/oauth-protected-resource/mcp"`);
   });
 });
 
@@ -363,6 +365,11 @@ describe("authorization flow", () => {
     expect((await refresh(refresh_token, other)).status).toBe(400);
     apiStatus = 401;
     expect((await refresh(refresh_token)).status).toBe(400);
+  });
+
+  test.each(["", "/", "/mcp", "/mcp/"])("the server accepts its own address as the resource: %p", async (path) => {
+    const qs = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, code_challenge: pkce().challenge, code_challenge_method: "S256", response_type: "code", resource: PUBLIC_BASE_URL + path });
+    expect((await fetch(`${base}/authorize?${qs}`)).status).toBe(200);
   });
 
   test("the resource must be this server, at /authorize and at /token", async () => {
