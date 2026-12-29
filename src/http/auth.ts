@@ -1,5 +1,5 @@
 import { Elysia } from "elysia";
-import { isOn, PUBLIC_BASE_URL } from "../config.js";
+import { isOn, PUBLIC_BASE_URL, resourceMetadataPath } from "../config.js";
 import type { Principal } from "../context.js";
 import { getClientIp } from "../oauth/security.js";
 import { ACCESS_TOKEN_PREFIX, resolveAccessToken } from "../oauth/store.js";
@@ -12,10 +12,10 @@ import { corsHeaders, originError } from "./origin.js";
 /** Por que a credencial foi recusada; só para o log. */
 const reasons = new WeakMap<Response, string>();
 
-export function unauthorized(message: string, reason: string, invalidToken = false): Response {
+export function unauthorized(request: Request, message: string, reason: string, invalidToken = false): Response {
   const error = invalidToken ? ', error="invalid_token"' : "";
   const response = jsonRpcError(401, -32001, message, {
-    "WWW-Authenticate": `Bearer realm="whallet-mcp"${error}, resource_metadata="${PUBLIC_BASE_URL}/.well-known/oauth-protected-resource"`,
+    "WWW-Authenticate": `Bearer realm="whallet-mcp"${error}, resource_metadata="${PUBLIC_BASE_URL}${resourceMetadataPath(new URL(request.url).pathname)}"`,
   });
   reasons.set(response, reason);
   return response;
@@ -38,7 +38,7 @@ export function authorizeRequest(request: Request): Principal | Response {
   const bearer = /^Bearer (.+)$/i.exec(headers.get("authorization") ?? "")?.[1];
   const credential = (bearer ?? headers.get("x-api-key") ?? "").trim();
   if (!credential) {
-    return unauthorized("Unauthorized: connect via OAuth or pass Authorization: Bearer <key>.", "missing");
+    return unauthorized(request, "Unauthorized: connect via OAuth or pass Authorization: Bearer <key>.", "missing");
   }
 
   // Quem manda o header só reduz o próprio acesso, nunca aumenta.
@@ -47,10 +47,10 @@ export function authorizeRequest(request: Request): Principal | Response {
   if (credential.startsWith(ACCESS_TOKEN_PREFIX)) {
     const principal = resolveAccessToken(credential);
     if (principal) return { ...principal, readOnly: principal.readOnly || readOnly };
-    return unauthorized("Unauthorized: access token is invalid, expired or was revoked.", "invalid_token", true);
+    return unauthorized(request, "Unauthorized: access token is invalid, expired or was revoked.", "invalid_token", true);
   }
   if (looksLikeApiKey(credential)) return { apiKey: credential, readOnly };
-  return unauthorized("Unauthorized: this server only accepts its own access tokens or a Whallet API key.", "foreign_token", true);
+  return unauthorized(request, "Unauthorized: this server only accepts its own access tokens or a Whallet API key.", "foreign_token", true);
 }
 
 export function auditDenied(response: Response, request: Request, server: Parameters<typeof getClientIp>[1]): Response {

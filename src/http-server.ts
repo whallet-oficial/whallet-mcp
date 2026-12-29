@@ -6,7 +6,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { Elysia } from "elysia";
 import { startAxiom } from "./axiom.js";
-import { BIND_HOST, SERVER_VERSION } from "./config.js";
+import { BIND_HOST, SERVER_VERSION, MCP_PATHS } from "./config.js";
 import { isSessionUnverified, keyId, principalId, setSessionApiKey, type Principal } from "./context.js";
 import { checkApiKey } from "./http/api.js";
 import { apiKeyAuth, auditDenied, authorizeRequest, unauthorized } from "./http/auth.js";
@@ -111,7 +111,7 @@ function auditRequest(body: unknown, principal: Principal, sessionId: string | n
 const parseVerified = bodyParser(MAX_BODY_BYTES);
 const parseUnverified = bodyParser(MAX_UNVERIFIED_BODY_BYTES);
 
-function mcpRoutes(sessions: SessionStore) {
+function mcpRoutes(sessions: SessionStore, path: (typeof MCP_PATHS)[number]) {
   const handleSessionRequest = ({ request, principal }: { request: Request; principal: Principal }) => {
     const sessionId = request.headers.get("mcp-session-id");
     if (!sessionId) return plainText(400, "Invalid or missing session ID");
@@ -121,10 +121,10 @@ function mcpRoutes(sessions: SessionStore) {
     return transport.handleRequest(request);
   };
 
-  return new Elysia({ name: "mcp" })
-    .options("/mcp", ({ request }) => preflight(request))
+  return new Elysia({ name: `mcp:${path}` })
+    .options(path, ({ request }) => preflight(request))
     .use(apiKeyAuth)
-    .post("/mcp", async ({ request, body, principal, server }) => {
+    .post(path, async ({ request, body, principal, server }) => {
       const parsedBody = body ?? undefined;
       const sessionId = request.headers.get("mcp-session-id");
 
@@ -142,7 +142,7 @@ function mcpRoutes(sessions: SessionStore) {
       }
       const keyCheck = await checkApiKey(principal.apiKey, true);
       if (keyCheck === "invalid") {
-        return auditDenied(unauthorized("Unauthorized: the API key was refused by Whallet.", "key_refused", true), request, server);
+        return auditDenied(unauthorized(request, "Unauthorized: the API key was refused by Whallet.", "key_refused", true), request, server);
       }
       const transport = await openSession(sessions, principal, keyCheck === "valid" || principal.proven === true);
       if (!transport) return jsonRpcError(503, -32000, "Too many sessions, try again shortly", { "Retry-After": "10" });
@@ -161,8 +161,8 @@ function mcpRoutes(sessions: SessionStore) {
         return (verified ? parseVerified : parseUnverified)(context, keyId(principal));
       },
     })
-    .get("/mcp", handleSessionRequest)
-    .delete("/mcp", handleSessionRequest);
+    .get(path, handleSessionRequest)
+    .delete(path, handleSessionRequest);
 }
 
 export function createApp() {
@@ -200,7 +200,7 @@ export function createApp() {
       };
     })
     .use(oauthRoutes)
-    .use(mcpRoutes(sessions));
+    .use(MCP_PATHS.map((path) => mcpRoutes(sessions, path)));
 
   return { app, sessions };
 }
