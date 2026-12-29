@@ -184,6 +184,27 @@ describe("security", () => {
     expect(events.map((e) => e.event)).toEqual(["session.unknown"]);
   });
 
+  test("the root address is the same MCP server as /mcp, behind the same authentication", async () => {
+    const refused = await realFetch(`${base}/`, { method: "POST", body: "{}" });
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get("www-authenticate")).toContain('/.well-known/oauth-protected-resource"');
+    expect((await realFetch(`${base}/`)).status).toBe(401);
+    expect((await realFetch(`${base}/`, { method: "POST", body: "{}", headers: { Origin: "https://evil.example", Authorization: `Bearer ${KEY}` } })).status).toBe(403);
+
+    const transport = new StreamableHTTPClientTransport(new URL(base), { requestInit: { headers: { Authorization: `Bearer ${KEY}` } } });
+    const client = new Client({ name: "test", version: "1.0.0" });
+    await client.connect(transport);
+    expect((await client.listTools()).tools.length).toBeGreaterThan(50);
+    // Uma sessão só: aberta na raiz, vale em /mcp, e continua presa a quem a abriu.
+    const ping = { jsonrpc: "2.0", id: 9, method: "ping" };
+    const session = { "mcp-session-id": transport.sessionId! };
+    const same = await post({ Authorization: `Bearer ${KEY}`, ...session }, ping);
+    expect(same.status).toBe(200);
+    await same.body?.cancel();
+    expect((await post({ Authorization: `Bearer ${OTHER_KEY}`, ...session }, ping)).status).toBe(404);
+    await client.close();
+  });
+
   test("calls on an unverified session are capped; on a verified one they are all logged", async () => {
     const batch = Array.from({ length: 100 }, (_, id) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "nope", arguments: {} } }));
     const requests = async (key: string) => {

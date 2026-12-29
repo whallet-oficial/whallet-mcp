@@ -1,5 +1,5 @@
 import { Elysia } from "elysia";
-import { API_KEYS_URL, PUBLIC_BASE_URL, RESOURCE_URL } from "../config.js";
+import { API_KEYS_URL, MCP_PATHS, PUBLIC_BASE_URL, resourceMetadataPath, RESOURCE_URL } from "../config.js";
 import { principalId } from "../context.js";
 import { checkApiKey } from "../http/api.js";
 import { bodyParser } from "../http/body.js";
@@ -45,7 +45,7 @@ const CORS_HEADERS = {
 
 /** Endpoints que um cliente no navegador chama por fetch. /authorize é página: não entra. */
 const CORS_PATHS = new Set([
-  "/.well-known/oauth-protected-resource",
+  ...MCP_PATHS.map(resourceMetadataPath),
   "/.well-known/oauth-authorization-server",
   "/register",
   "/token",
@@ -71,16 +71,8 @@ export const oauthRoutes = new Elysia({ name: "oauth" })
   })
 
   // RFC 9728 — OAuth 2.0 Protected Resource Metadata
-  .get("/.well-known/oauth-protected-resource", () => {
-    const base = serverBase();
-    return {
-      resource: RESOURCE_URL,
-      authorization_servers: [base],
-      bearer_methods_supported: ["header"],
-      resource_documentation: "https://github.com/whallet-oficial/whallet-mcp",
-      scopes_supported: ["mcp", "mcp:read"],
-    };
-  })
+  .get(resourceMetadataPath("/"), () => resourceMetadata(PUBLIC_BASE_URL))
+  .get(resourceMetadataPath("/mcp"), () => resourceMetadata(RESOURCE_URL))
 
   // RFC 8414 — OAuth 2.0 Authorization Server Metadata
   .get("/.well-known/oauth-authorization-server", () => {
@@ -304,8 +296,18 @@ function tokenResponse(tokens: TokenPair, grant: string): Response {
   }, { headers: NO_STORE });
 }
 
+function resourceMetadata(resource: string) {
+  return {
+    resource,
+    authorization_servers: [serverBase()],
+    bearer_methods_supported: ["header"],
+    resource_documentation: "https://github.com/whallet-oficial/whallet-mcp",
+    scopes_supported: ["mcp", "mcp:read"],
+  };
+}
+
 function isOwnResource(resource: string): boolean {
-  return resource.replace(/\/$/, "") === RESOURCE_URL;
+  return [PUBLIC_BASE_URL, RESOURCE_URL].includes(resource.replace(/\/$/, ""));
 }
 
 /** O cliente pediu só mcp:read: a tela não oferece o acesso completo. */
